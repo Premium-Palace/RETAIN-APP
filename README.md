@@ -1,1 +1,158 @@
-# RETAIN-APP
+# Retain
+
+Retain is a policy-retention desk for life insurance agents. Nate Nguyen built it for AgenCi, and agents subscribe at $20 a month. Each agent sees only their own book. The app is an installable PWA, so it works on a phone and on a desktop.
+
+## Why Cloudflare Workers
+
+The app runs as one Cloudflare Worker.
+
+- D1 stores accounts, policies, messages, consent, and the morning email outbox.
+- KV stores sign-in sessions.
+- Cron Triggers run the morning lapse check.
+- The same Worker serves the API and the built PWA.
+
+Stripe, Twilio, the language model, and email are ordinary HTTPS calls. There is no second server to host. A Worker is a better fit than a long-running Node app because the morning job, the database, and the webhook endpoints all live in the same project Nate can deploy from the Cloudflare account he already has.
+
+Local development uses the same runtime through the Cloudflare Vite plugin. Nothing here is deployed, and live Stripe keys are refused.
+
+## Run it locally
+
+```bash
+npm install
+cp .dev.vars.example .dev.vars
+npm run dev
+```
+
+Open [http://127.0.0.1:43217](http://127.0.0.1:43217).
+
+The first request creates the D1 tables if they are missing and, with the sample `.dev.vars`, loads a fictional book. `npm run db:migrate` applies the same SQL through Wrangler when you want the migration history recorded locally.
+
+### Demo accounts
+
+Both use the password `DemoPass123!`. The people and policies are invented.
+
+| Email | What you see |
+| --- | --- |
+| casey.mora@northwind.example | Active preview subscription and the demo book |
+| jordan.pike@northwind.example | Signed in, with the book locked until billing |
+
+`BILLING_MODE=preview` in `.dev.vars` unlocks the app without a card. It does not talk to Stripe. Set `BILLING_MODE=stripe` and add test keys when you want Checkout.
+
+To install the PWA, use the browser's install control after the production build (`npm run build && npm run preview`) or after deploy. The manifest, icons, and service worker are part of the client build.
+
+## What the app does
+
+- Email sign-up and sign-in. Passwords are hashed with PBKDF2. Sessions are HttpOnly cookies.
+- Every policy query is scoped to the signed-in agent. A client id from another book returns "not found".
+- Stripe Checkout, the Customer Portal, and signed webhooks. Only `sk_test_` keys are accepted.
+- `ALLOW_FREE_TRIAL=true` starts a trial on sign-up. The trial length is `FREE_TRIAL_DAYS`. The book stays locked when the trial ends, the same as an inactive or past-due subscription. The flag does not bypass the lock by itself.
+- Book of business with search, status filter, sort, and add, edit, and delete.
+- At Risk shows Initial premium failed, Lapsed, and Active policies flagged as a potential lapse.
+- Pending issuance shows only Pending issuance.
+- KPI cards: book persistency, lapse rate, count at risk, and saves (policies marked Reinstated).
+- CSV import with a column-mapping step. Rows match on carrier + policy # + writing agent inside that agent's book only. Unknown statuses have to be mapped. `public/demo-book.csv` is fictional practice data.
+- Follow-up texts use the friendly and firm templates. Placeholders are `{FirstName}`, `{AgentName}`, `{Carrier}`, `{Phone}`, and `{GraceDate}`. Every draft ends with `Reply STOP to opt out.` If `LLM_API_KEY` is set, the draft comes from the configured provider and falls back to the template when the call fails. The agent edits the text, then clicks Approve and send on that message. There is no send-all.
+- Twilio sends only after that approval. Each agent can store their own Account SID, auth token, and from-number. Tokens are encrypted with `TOKEN_ENCRYPTION_KEY`. If an agent has not connected a number, Retain uses the platform `TWILIO_*` variables. If neither is set, sending stays off and drafts still work.
+- Inbound STOP, STOPALL, UNSUBSCRIBE, CANCEL, END, and QUIT opt that phone out for the agent who owns the number, clear consent, and block later sends. START or UNSTOP clears the opt-out and still requires consent to be recorded again. Every inbound and outbound message is logged.
+- The cron at 14:00 UTC flags Active policies whose paid-to date is past due, whose grace period has ended, or whose grace end is inside `GRACE_WARNING_DAYS`. It emails only the policies flagged for the first time that morning. Without an email key, the summary stays on the Alerts page. `POST /api/dev/run-alerts` runs the same job when `SEED_ENABLED=true`.
+
+## Environment variables
+
+Put secrets in `.dev.vars` locally and in Wrangler secrets for deploy. Do not commit them. Do not put a live Stripe key in either place.
+
+| Variable | Purpose |
+| --- | --- |
+| `ALLOW_FREE_TRIAL` | `true` or `false`. New accounts start a trial only when this is `true`. |
+| `FREE_TRIAL_DAYS` | Trial length. Default 14. |
+| `BILLING_MODE` | `preview` unlocks locally without Stripe. `stripe` is the real test-mode path. Production config defaults to `stripe`. |
+| `GRACE_WARNING_DAYS` | How many days before grace end an active policy is flagged. Default 7. |
+| `APP_URL` | Public origin, used for Checkout return URLs. Example: `http://127.0.0.1:43217`. |
+| `SEED_ENABLED` | `true` shows demo accounts and the manual morning check. Leave unset in production. |
+| `SEED_ON_BOOT` | `true` loads the fictional book on startup. Leave unset in production. |
+| `STRIPE_SECRET_KEY` | Stripe secret. Must start with `sk_test_`. |
+| `STRIPE_WEBHOOK_SECRET` | Signing secret from `stripe listen` or the test webhook endpoint. |
+| `STRIPE_PRICE_ID` | Price id for the $20 monthly test price. |
+| `LLM_PROVIDER` | `openai`, `anthropic`, or `template`. Any OpenAI-compatible host works through `LLM_BASE_URL`. |
+| `LLM_API_KEY` | Provider key. Empty means templates only. |
+| `LLM_MODEL` | Model name. Default `gpt-4o-mini` for OpenAI. |
+| `LLM_BASE_URL` | Optional. Default `https://api.openai.com`. |
+| `TWILIO_ACCOUNT_SID` | Platform account, used when an agent has not connected their own. |
+| `TWILIO_AUTH_TOKEN` | Platform auth token. |
+| `TWILIO_FROM_NUMBER` | Platform from-number, E.164. |
+| `TWILIO_WEBHOOK_URL` | Exact public URL Twilio signs, if it differs from the request URL. |
+| `TOKEN_ENCRYPTION_KEY` | Required before an agent can save their own Twilio token. |
+| `EMAIL_PROVIDER` | `resend` sends mail. Anything else keeps the summary in the app. |
+| `EMAIL_API_KEY` | Resend API key. |
+| `EMAIL_FROM` | From address Resend has verified. Example: `Retain <alerts@example.com>`. |
+
+### Stripe test mode
+
+1. In the Stripe test dashboard, create a $20/month recurring price and copy the price id.
+2. Put `sk_test_...`, the price id, and `BILLING_MODE=stripe` in `.dev.vars`.
+3. Forward webhooks:
+
+```bash
+stripe listen --forward-to localhost:43217/api/stripe/webhook
+```
+
+4. Put the `whsec_...` value in `STRIPE_WEBHOOK_SECRET`.
+5. Subscribe with test card `4242 4242 4242 4242`. The webhook sets the subscription to active. The Customer Portal updates and cancels it.
+
+Handled events: `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`, and `invoice.payment_failed`.
+
+### Twilio
+
+Point the phone number's inbound webhook at `https://<your-host>/api/twilio/inbound` with HTTP POST. For a local tunnel, set `TWILIO_WEBHOOK_URL` to the exact URL Twilio calls so the signature matches.
+
+An agent number is used when that agent's Account SID matches the inbound `AccountSid`. Otherwise the platform number is used, and the opt-out applies to every agent who sends from that shared number.
+
+### Email and the morning job
+
+The cron is `0 14 * * *`, which is 9:00am US Eastern during standard time and 6:00am Pacific. Change `triggers.crons` in `wrangler.jsonc` if you want a different hour. The job skips agents who do not have an active subscription or an unexpired trial.
+
+## Deploy
+
+Do not deploy with live payment keys.
+
+```bash
+npx wrangler d1 create retain
+npx wrangler kv namespace create SESSIONS
+```
+
+Replace the placeholder `database_id` and KV `id` in `wrangler.jsonc`. Keep `BILLING_MODE` as `stripe`. Do not set `SEED_ENABLED` or `SEED_ON_BOOT`.
+
+```bash
+npx wrangler d1 migrations apply retain --remote
+npx wrangler secret put STRIPE_SECRET_KEY
+npx wrangler secret put STRIPE_WEBHOOK_SECRET
+npx wrangler secret put STRIPE_PRICE_ID
+npx wrangler secret put LLM_API_KEY
+npx wrangler secret put TWILIO_ACCOUNT_SID
+npx wrangler secret put TWILIO_AUTH_TOKEN
+npx wrangler secret put TWILIO_FROM_NUMBER
+npx wrangler secret put TOKEN_ENCRYPTION_KEY
+npx wrangler secret put EMAIL_API_KEY
+npm run deploy
+```
+
+Set `APP_URL` to the workers.dev or custom hostname. In the Stripe test dashboard, add the webhook endpoint `https://<host>/api/stripe/webhook` for the events listed above. Add the Twilio inbound webhook the same way.
+
+## Tests
+
+```bash
+npm test
+```
+
+The suite covers tenant isolation, subscription gating (including the Stripe test-key refusal and webhook signatures), CSV mapping and de-duplication, and STOP / START opt-out handling. `npm run typecheck` checks the Worker and the client.
+
+## Carrier files
+
+Do not commit carrier exports. They contain client personal data. Map them in the app and leave them off the disk you commit. The practice file in `public/demo-book.csv` is fictional and is safe to keep.
+
+## Project layout
+
+- `worker/index.ts` routes, sessions, webhooks, and the cron entry.
+- `src/domain` rules that do not touch the database: statuses, KPIs, CSV planning, templates, opt-out, billing, and the morning flag rules.
+- `src/server` SQL, seed data, and the Stripe, Twilio, model, and email calls.
+- `src/client` the PWA.
+- `migrations/0001_init.sql` the D1 migration. It is kept identical to `src/server/schema.ts`.

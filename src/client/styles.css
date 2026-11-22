@@ -1,0 +1,46 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Outfit", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Fraunces", Georgia, serif;
+  --color-ink: #17202b;
+  --color-paper: #f3efe6;
+  --color-card: #fffdf8;
+  --color-line: #e4d8c6;
+  --color-teal: #0e6e68;
+  --color-teal-dark: #0a534e;
+  --color-copper: #9a4d2a;
+  --color-moss: #2c6b4a;
+  --color-danger: #8d2f2f;
+  --color-muted: #6d6458;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+  background-color: var(--color-paper);
+  background-image: radial-gradient(circle at 1px 1px, rgba(23, 32, 43, 0.045) 1px, transparent 0);
+  background-size: 22px 22px;
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+}
+
+a {
+  color: inherit;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+::selection {
+  background: #c9e4e1;
+}

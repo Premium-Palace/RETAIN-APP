@@ -1,0 +1,40 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "retain",
+  "main": "./worker/index.ts",
+  "compatibility_date": "2026-11-22",
+  "account_id": "cfe6eb7505a1b76c2599995e0910156c",
+  "upload_source_maps": true,
+  "assets": {
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "retain-db",
+      "database_id": "9ea83e22-c580-47ef-941b-25c7627be4fb",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "kv_namespaces": [
+    {
+      "binding": "SESSIONS",
+      "id": "920b3969260d41dca0840676dea06fd0"
+    }
+  ],
+  "triggers": {
+    "crons": ["0 14 * * *"]
+  },
+  "vars": {
+    "ALLOW_FREE_TRIAL": "true",
+    "FREE_TRIAL_DAYS": "14",
+    "BILLING_MODE": "preview",
+    "GRACE_WARNING_DAYS": "7",
+    "LLM_PROVIDER": "template",
+    "LLM_MODEL": "gpt-4o-mini",
+    "EMAIL_PROVIDER": "none",
+    "SEED_ENABLED": "true",
+    "APP_URL": "https://retain.nate-nguyen.workers.dev"
+  }
+}

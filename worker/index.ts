@@ -1,0 +1,799 @@
+import { Hono, type Context, type MiddlewareHandler } from "hono";
+import { computeKpis, isStatus, type PolicyStatus } from "../src/domain/book";
+import { hasProductAccess, planStripeEvent, verifyStripeSignature } from "../src/domain/billing";
+import { IMPORT_FIELDS, parseCsv, planImport, suggestMapping, type ColumnMapping, type ImportField } from "../src/domain/csv";
+import { decideSend, draftKindForStatus, ensureOptOut, type DraftTone } from "../src/domain/messaging";
+import { firstName, formatDate, parseDate, phoneDigits } from "../src/domain/values";
+import { decryptSecret, encryptSecret } from "../src/server/crypto";
+import { publicConfig, readConfig, stripeState, type Env } from "../src/server/env";
+import { runDailyAlerts } from "../src/server/job";
+import { hashPassword, verifyPassword } from "../src/server/passwords";
+import {
+  createCheckoutSession,
+  createPortalSession,
+  draftWithLlm,
+  sendEmail,
+  sendTwilioMessage,
+  twilioSignature,
+} from "../src/server/providers";
+import {
+  applyImport,
+  createPolicy,
+  deletePolicy,
+  getAgent,
+  getAgentByEmail,
+  getMessage,
+  getPolicy,
+  HttpError,
+  insertAgent,
+  insertMessage,
+  listDedupeKeys,
+  listMessages,
+  listPolicies,
+  recordInbound,
+  toAgentJson,
+  toPolicyJson,
+  updatePolicy,
+  type AgentRow,
+  type PolicyInput,
+} from "../src/server/repo";
+import { seedBookForAgent, seedDemo } from "../src/server/seed";
+import { MIGRATION_SQL } from "../src/server/schema";
+import { fromD1, type Sql } from "../src/server/sql";
+
+type AppVars = { Bindings: Env; Variables: { agent: AgentRow; sql: Sql } };
+
+const app = new Hono<AppVars>();
+let bootPromise: Promise<void> | null = null;
+
+function boot(env: Env): Promise<void> {
+  if (!bootPromise) {
+    bootPromise = (async () => {
+      await ensureSchema(env);
+      const config = readConfig(env);
+      if (config.seedOnBoot) await seedDemo(fromD1(env.DB));
+    })().catch((error) => {
+      bootPromise = null;
+      throw error;
+    });
+  }
+  return bootPromise;
+}
+
+app.use("/api/*", async (c, next) => {
+  try {
+    await boot(c.env);
+  } catch (error) {
+    console.error(error);
+    return c.json({ error: "Database is not ready. Apply the D1 migrations, then reload." }, 500);
+  }
+  c.set("sql", fromD1(c.env.DB));
+  await next();
+});
+
+app.use("/api/*", async (c, next) => {
+  const method = c.req.method;
+  if (method === "GET" || method === "HEAD" || method === "OPTIONS") return next();
+  const path = new URL(c.req.url).pathname;
+  if (path === "/api/stripe/webhook" || path === "/api/twilio/inbound") return next();
+  const origin = c.req.header("Origin");
+  if (origin && origin !== new URL(c.req.url).origin) {
+    return c.json({ error: "Cross-origin request refused." }, 403);
+  }
+  return next();
+});
+
+app.onError((error, c) => {
+  if (error instanceof HttpError) return c.json({ error: error.message }, error.status as 400);
+  console.error(error);
+  return c.json({ error: "Something went wrong. Try that again." }, 500);
+});
+
+app.get("/api/health", (c) => c.json({ ok: true, service: "retain" }));
+
+app.get("/api/config", (c) => c.json(publicConfig(readConfig(c.env, c.req.url))));
+
+app.post("/api/auth/signup", async (c) => {
+  const body = await readJson(c);
+  const email = String(body.email ?? "").trim().toLowerCase();
+  const password = String(body.password ?? "");
+  const name = String(body.name ?? "").trim();
+  const phone = String(body.phone ?? "").trim();
+  const agencyName = String(body.agencyName ?? "").trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError("Enter a valid email.", 400);
+  if (password.length < 10) throw new HttpError("Use at least 10 characters for the password.", 400);
+  if (!name) throw new HttpError("Enter your name.", 400);
+  const sql = c.get("sql");
+  if (await getAgentByEmail(sql, email)) throw new HttpError("An account with that email already exists.", 409);
+  const config = readConfig(c.env, c.req.url);
+  const now = new Date();
+  const trialEnds = config.allowFreeTrial ? new Date(now.getTime() + config.freeTrialDays * 86_400_000).toISOString() : null;
+  const agent = await insertAgent(sql, {
+    email,
+    passwordHash: await hashPassword(password),
+    name,
+    phone,
+    agencyName,
+    subscriptionStatus: config.allowFreeTrial ? "trialing" : "inactive",
+    trialEndsAt: trialEnds,
+    now: now.toISOString(),
+  });
+  await startSession(c, agent.id);
+  return c.json({ agent: await presentAgent(c, agent) });
+});
+
+app.post("/api/auth/login", async (c) => {
+  const body = await readJson(c);
+  const email = String(body.email ?? "").trim().toLowerCase();
+  const password = String(body.password ?? "");
+  if (await limited(c, email)) throw new HttpError("Too many sign-in attempts. Wait a few minutes and try again.", 429);
+  const agent = await getAgentByEmail(c.get("sql"), email);
+  if (!agent || !(await verifyPassword(password, agent.password_hash))) {
+    throw new HttpError("Email or password is not right.", 401);
+  }
+  await startSession(c, agent.id);
+  return c.json({ agent: await presentAgent(c, agent) });
+});
+
+app.post("/api/auth/logout", async (c) => {
+  const token = readCookie(c.req.header("Cookie"), "retain_session");
+  if (token) await c.env.SESSIONS.delete(`sess:${token}`);
+  c.header("Set-Cookie", sessionCookie("", 0, isSecure(c.req.url)));
+  return c.json({ ok: true });
+});
+
+app.get("/api/me", async (c) => {
+  const agent = await currentAgent(c);
+  if (!agent) return c.json({ agent: null });
+  return c.json({ agent: await presentAgent(c, agent), access: accessFor(agent) });
+});
+
+const requireAccess: MiddlewareHandler<AppVars> = async (c, next) => {
+  if (!accessFor(c.get("agent"))) {
+    return c.json({ error: "An active subscription is required." }, 402);
+  }
+  await next();
+};
+
+const authed = new Hono<AppVars>();
+authed.use("*", async (c, next) => {
+  const agent = await currentAgent(c);
+  if (!agent) return c.json({ error: "Sign in required." }, 401);
+  c.set("agent", agent);
+  c.set("sql", fromD1(c.env.DB));
+  return next();
+});
+
+authed.get("/billing", (c) => {
+  const agent = c.get("agent");
+  const config = readConfig(c.env, c.req.url);
+  return c.json({
+    status: agent.subscription_status,
+    trialEndsAt: agent.trial_ends_at,
+    access: accessFor(agent),
+    customer: Boolean(agent.stripe_customer_id),
+    billingMode: config.billingMode,
+    stripe: stripeState(config),
+    priceLabel: "$20/month",
+  });
+});
+
+authed.post("/billing/checkout", async (c) => {
+  const config = readConfig(c.env, c.req.url);
+  if (stripeState(config) === "refused") throw new HttpError("Live Stripe keys are refused. Use a test key.", 400);
+  if (stripeState(config) !== "test") {
+    throw new HttpError("Stripe test mode is not configured. Add an sk_test key and a $20/month price.", 400);
+  }
+  const agent = c.get("agent");
+  const url = await createCheckoutSession({
+    secretKey: config.stripeKey,
+    priceId: config.stripePriceId,
+    appUrl: config.appUrl,
+    agentId: agent.id,
+    email: agent.email,
+    customerId: agent.stripe_customer_id,
+  });
+  return c.json({ url });
+});
+
+authed.post("/billing/portal", async (c) => {
+  const config = readConfig(c.env, c.req.url);
+  const agent = c.get("agent");
+  if (stripeState(config) !== "test" || !agent.stripe_customer_id) {
+    throw new HttpError("The Customer Portal is available after a Stripe test checkout.", 400);
+  }
+  const url = await createPortalSession({
+    secretKey: config.stripeKey,
+    appUrl: config.appUrl,
+    customerId: agent.stripe_customer_id,
+  });
+  return c.json({ url });
+});
+
+authed.post("/billing/preview-activate", async (c) => {
+  const config = readConfig(c.env, c.req.url);
+  if (config.billingMode !== "preview") throw new HttpError("Preview billing is off.", 404);
+  const agent = c.get("agent");
+  const now = new Date().toISOString();
+  await c.get("sql").run(
+    "UPDATE agents SET subscription_status = 'active', updated_at = ? WHERE id = ?",
+    [now, agent.id],
+  );
+  const saved = await getAgent(c.get("sql"), agent.id);
+  return c.json({ agent: saved ? await presentAgent(c, saved) : null, access: true, preview: true });
+});
+
+authed.use("/policies", requireAccess);
+authed.use("/policies/*", requireAccess);
+authed.use("/kpis", requireAccess);
+authed.use("/import/*", requireAccess);
+authed.use("/messages", requireAccess);
+authed.use("/messages/*", requireAccess);
+authed.use("/alerts", requireAccess);
+
+authed.get("/kpis", async (c) => {
+  const rows = await c.get("sql").all<{ status: string; potential_lapse: number }>(
+    "SELECT status, potential_lapse FROM policies WHERE agent_id = ?",
+    [c.get("agent").id],
+  );
+  return c.json(
+    computeKpis(rows.map((row) => ({ status: row.status, potentialLapse: Boolean(row.potential_lapse) }))),
+  );
+});
+
+authed.get("/policies", async (c) => {
+  const url = new URL(c.req.url);
+  const view = url.searchParams.get("view");
+  const rows = await listPolicies(c.get("sql"), c.get("agent").id, {
+    q: url.searchParams.get("q") ?? "",
+    status: url.searchParams.get("status") ?? "",
+    view: view === "at-risk" || view === "pending" ? view : "book",
+    sort: url.searchParams.get("sort") ?? "",
+    dir: url.searchParams.get("dir") ?? "",
+  });
+  return c.json({ policies: rows.map(toPolicyJson) });
+});
+
+authed.get("/policies/:id", async (c) => {
+  const row = await getPolicy(c.get("sql"), c.get("agent").id, c.req.param("id"));
+  if (!row) throw new HttpError("Policy not found.", 404);
+  return c.json({ policy: toPolicyJson(row) });
+});
+
+authed.post("/policies", async (c) => {
+  const policy = await createPolicy(c.get("sql"), c.get("agent").id, policyFromBody(await readJson(c)), new Date().toISOString());
+  return c.json({ policy: toPolicyJson(policy) }, 201);
+});
+
+authed.patch("/policies/:id", async (c) => {
+  const policy = await updatePolicy(
+    c.get("sql"),
+    c.get("agent").id,
+    c.req.param("id"),
+    policyFromBody(await readJson(c)),
+    new Date().toISOString(),
+  );
+  if (!policy) throw new HttpError("Policy not found.", 404);
+  return c.json({ policy: toPolicyJson(policy) });
+});
+
+authed.delete("/policies/:id", async (c) => {
+  const removed = await deletePolicy(c.get("sql"), c.get("agent").id, c.req.param("id"));
+  if (!removed) throw new HttpError("Policy not found.", 404);
+  return c.json({ ok: true });
+});
+
+authed.post("/import/preview", async (c) => {
+  const csv = await readCsv(c);
+  const parsed = parseCsv(csv);
+  const statuses = [...new Set(parsed.rows.map((row) => {
+    const mapping = suggestMapping(parsed.headers);
+    const column = mapping.status;
+    const index = column ? parsed.headers.indexOf(column) : -1;
+    return index >= 0 ? (row[index] ?? "").trim() : "";
+  }).filter(Boolean))];
+  return c.json({
+    headers: parsed.headers,
+    rowCount: parsed.rows.length,
+    mapping: suggestMapping(parsed.headers),
+    sample: parsed.rows.slice(0, 5),
+    statuses,
+    fields: IMPORT_FIELDS,
+  });
+});
+
+authed.post("/import/commit", async (c) => {
+  const body = await readJson(c);
+  const csv = String(body.csv ?? "");
+  if (csv.length > 2_000_000) throw new HttpError("That file is too large. Split it and try again.", 400);
+  const parsed = parseCsv(csv);
+  const mapping = sanitizeMapping(body.mapping, parsed.headers);
+  const statusMap = sanitizeStatusMap(body.statusMap);
+  const agentId = c.get("agent").id;
+  const plan = planImport({
+    headers: parsed.headers,
+    rows: parsed.rows,
+    mapping,
+    statusMap,
+    existingKeys: await listDedupeKeys(c.get("sql"), agentId),
+  });
+  const now = new Date().toISOString();
+  const created = await applyImport(c.get("sql"), agentId, plan.creates, "create", now);
+  const updated = await applyImport(c.get("sql"), agentId, plan.updates, "update", now);
+  return c.json({ created, updated, errors: plan.errors });
+});
+
+authed.get("/messages", async (c) => {
+  const policyId = new URL(c.req.url).searchParams.get("policyId") ?? undefined;
+  const rows = await listMessages(c.get("sql"), c.get("agent").id, policyId || undefined);
+  return c.json({ messages: rows });
+});
+
+authed.post("/messages/draft", async (c) => {
+  const body = await readJson(c);
+  const policy = await getPolicy(c.get("sql"), c.get("agent").id, String(body.policyId ?? ""));
+  if (!policy) throw new HttpError("Policy not found.", 404);
+  const tone: DraftTone = body.tone === "firm" ? "firm" : "friendly";
+  const config = readConfig(c.env, c.req.url);
+  const agent = c.get("agent");
+  const draft = await draftWithLlm({
+    provider: config.llmProvider,
+    apiKey: config.llmApiKey,
+    model: config.llmModel,
+    baseUrl: config.llmBaseUrl,
+    kind: draftKindForStatus(policy.status),
+    tone,
+    facts: {
+      firstName: firstName(policy.client_name),
+      agentName: agent.name,
+      carrier: policy.carrier,
+      phone: agent.phone || "me",
+      graceDate: policy.grace_end ? formatDate(policy.grace_end) : "",
+    },
+  });
+  const message = await insertMessage(
+    c.get("sql"),
+    {
+      agent_id: agent.id,
+      policy_id: policy.id,
+      direction: "outbound",
+      body: draft.text,
+      tone,
+      status: "draft",
+      to_number: policy.phone,
+      from_number: null,
+      twilio_sid: null,
+      error: null,
+      source: draft.source,
+      approved_at: null,
+    },
+    new Date().toISOString(),
+  );
+  return c.json({ message, policy: toPolicyJson(policy) });
+});
+
+authed.patch("/messages/:id", async (c) => {
+  const body = await readJson(c);
+  const message = await ownedDraft(c, c.req.param("id"));
+  const text = ensureOptOut(String(body.body ?? ""));
+  await c.get("sql").run("UPDATE messages SET body = ? WHERE agent_id = ? AND id = ?", [
+    text,
+    c.get("agent").id,
+    message.id,
+  ]);
+  const saved = await getMessage(c.get("sql"), c.get("agent").id, message.id);
+  return c.json({ message: saved });
+});
+
+authed.post("/messages/:id/approve-send", async (c) => {
+  const body = await readJson(c);
+  const message = await ownedDraft(c, c.req.param("id"));
+  if (!message.policy_id) throw new HttpError("This draft is not tied to a policy.", 400);
+  const policy = await getPolicy(c.get("sql"), c.get("agent").id, message.policy_id);
+  if (!policy) throw new HttpError("Policy not found.", 404);
+  if (!policy.phone.trim()) throw new HttpError("Add a phone number before sending.", 400);
+  const text = ensureOptOut(String(body.body ?? message.body));
+  const config = readConfig(c.env, c.req.url);
+  const creds = await twilioForAgent(c.get("agent"), config);
+  const decision = decideSend({
+    body: text,
+    consent: Boolean(policy.sms_consent),
+    optedOut: Boolean(policy.sms_opted_out),
+    twilioReady: Boolean(creds),
+    approved: true,
+  });
+  const now = new Date().toISOString();
+  if (!decision.ok) {
+    await c.get("sql").run(
+      "UPDATE messages SET body = ?, status = 'blocked', error = ?, approved_at = ? WHERE agent_id = ? AND id = ?",
+      [text, decision.reason, now, c.get("agent").id, message.id],
+    );
+    throw new HttpError(decision.reason, 400);
+  }
+  try {
+    const sent = await sendTwilioMessage({
+      accountSid: creds!.accountSid,
+      authToken: creds!.authToken,
+      from: creds!.from,
+      to: policy.phone,
+      body: text,
+    });
+    await c.get("sql").run(
+      `UPDATE messages SET body = ?, status = 'sent', error = NULL, approved_at = ?, twilio_sid = ?, from_number = ?, to_number = ?
+       WHERE agent_id = ? AND id = ?`,
+      [text, now, sent.sid, creds!.from, policy.phone, c.get("agent").id, message.id],
+    );
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : "Twilio send failed.";
+    await c.get("sql").run(
+      "UPDATE messages SET body = ?, status = 'failed', error = ?, approved_at = ? WHERE agent_id = ? AND id = ?",
+      [text, reason, now, c.get("agent").id, message.id],
+    );
+    throw new HttpError(reason, 502);
+  }
+  const saved = await getMessage(c.get("sql"), c.get("agent").id, message.id);
+  return c.json({ message: saved });
+});
+
+authed.get("/alerts", async (c) => {
+  const rows = await c.get("sql").all(
+    "SELECT id, subject, body, status, created_at FROM email_outbox WHERE agent_id = ? ORDER BY created_at DESC LIMIT 50",
+    [c.get("agent").id],
+  );
+  return c.json({ alerts: rows });
+});
+
+authed.patch("/settings", async (c) => {
+  const body = await readJson(c);
+  const agent = c.get("agent");
+  const config = readConfig(c.env, c.req.url);
+  const name = String(body.name ?? agent.name).trim();
+  const phone = String(body.phone ?? agent.phone).trim();
+  const agencyName = String(body.agencyName ?? agent.agency_name).trim();
+  if (!name) throw new HttpError("Enter your name.", 400);
+  let sid = agent.twilio_account_sid;
+  let tokenEnc = agent.twilio_auth_token_enc;
+  let from = agent.twilio_from_number;
+  if (body.clearTwilio) {
+    sid = null;
+    tokenEnc = null;
+    from = null;
+  } else if (body.twilioAccountSid || body.twilioFromNumber || body.twilioAuthToken) {
+    const nextSid = String(body.twilioAccountSid ?? sid ?? "").trim();
+    const nextFrom = String(body.twilioFromNumber ?? from ?? "").trim();
+    const nextToken = String(body.twilioAuthToken ?? "").trim();
+    if (!nextSid || !nextFrom || (!nextToken && !tokenEnc)) {
+      throw new HttpError("Account SID, auth token, and from number are all required.", 400);
+    }
+    if (nextToken) {
+      if (!config.tokenEncryptionKey) {
+        throw new HttpError("The server needs TOKEN_ENCRYPTION_KEY before it can store a Twilio token.", 400);
+      }
+      tokenEnc = await encryptSecret(config.tokenEncryptionKey, nextToken);
+    }
+    sid = nextSid;
+    from = nextFrom;
+  }
+  const now = new Date().toISOString();
+  await c.get("sql").run(
+    `UPDATE agents SET name = ?, phone = ?, agency_name = ?, twilio_account_sid = ?, twilio_auth_token_enc = ?,
+      twilio_from_number = ?, updated_at = ? WHERE id = ?`,
+    [name, phone, agencyName, sid, tokenEnc, from, now, agent.id],
+  );
+  const saved = await getAgent(c.get("sql"), agent.id);
+  return c.json({ agent: saved ? await presentAgent(c, saved) : null });
+});
+
+authed.post("/dev/seed-book", async (c) => {
+  if (!readConfig(c.env).seedEnabled) throw new HttpError("Demo data is off.", 404);
+  const added = await seedBookForAgent(c.get("sql"), c.get("agent").id);
+  return c.json({ added });
+});
+
+authed.post("/dev/run-alerts", async (c) => {
+  if (!readConfig(c.env).seedEnabled) throw new HttpError("The manual morning check is off.", 404);
+  const summaries = await deliverAlerts(c.env);
+  return c.json({ ran: summaries.length });
+});
+
+app.post("/api/stripe/webhook", async (c) => {
+  const config = readConfig(c.env, c.req.url);
+  if (!config.stripeWebhookSecret) throw new HttpError("Stripe webhooks are not configured.", 400);
+  const raw = await c.req.text();
+  const valid = await verifyStripeSignature(raw, c.req.header("stripe-signature"), config.stripeWebhookSecret);
+  if (!valid) throw new HttpError("Stripe signature was not valid.", 400);
+  const event = JSON.parse(raw) as { id?: string; type?: string; data?: { object?: Record<string, unknown> } };
+  if (!event.id) throw new HttpError("Stripe event is missing an id.", 400);
+  const sql = c.get("sql");
+  const seen = await sql.get("SELECT id FROM stripe_events WHERE id = ?", [event.id]);
+  if (seen) return c.json({ received: true, duplicate: true });
+  await sql.run("INSERT INTO stripe_events (id, received_at) VALUES (?, ?)", [event.id, new Date().toISOString()]);
+  const plan = planStripeEvent(event);
+  if (plan.action === "update") await applyStripePlan(sql, plan);
+  return c.json({ received: true });
+});
+
+app.post("/api/twilio/inbound", async (c) => {
+  const form = await c.req.parseBody();
+  const params: Record<string, string> = {};
+  for (const [key, value] of Object.entries(form)) {
+    if (typeof value === "string") params[key] = value;
+  }
+  const accountSid = params.AccountSid ?? "";
+  const from = params.From ?? "";
+  const to = params.To ?? "";
+  const body = params.Body ?? "";
+  const config = readConfig(c.env, c.req.url);
+  const sql = c.get("sql");
+  const agents = await sql.all<AgentRow>("SELECT * FROM agents");
+  const matches: { agent: AgentRow; token: string }[] = [];
+  for (const agent of agents) {
+    if (agent.twilio_account_sid && agent.twilio_account_sid === accountSid) {
+      const creds = await twilioForAgent(agent, config);
+      if (creds && creds.source === "agent") matches.push({ agent, token: creds.authToken });
+    } else if (!agent.twilio_account_sid && config.twilioAccountSid && config.twilioAccountSid === accountSid) {
+      const fromNumber = agent.twilio_from_number || config.twilioFromNumber;
+      if (phoneDigits(fromNumber) && phoneDigits(fromNumber) === phoneDigits(to)) {
+        matches.push({ agent, token: config.twilioAuthToken });
+      }
+    }
+  }
+  const token = matches[0]?.token;
+  if (!token) return c.text("Forbidden", 403);
+  const signedUrl = config.twilioWebhookUrl || c.req.url;
+  const expected = await twilioSignature(signedUrl, params, token);
+  const provided = c.req.header("X-Twilio-Signature") ?? "";
+  if (!provided || expected.length !== provided.length || expected !== provided) {
+    return c.text("Forbidden", 403);
+  }
+  const now = new Date().toISOString();
+  for (const match of matches) {
+    await recordInbound(sql, { agentId: match.agent.id, from, to, body, now });
+  }
+  return c.text("<Response></Response>", 200, { "Content-Type": "text/xml" });
+});
+
+app.route("/api", authed);
+
+export default {
+  fetch: (request: Request, env: Env, ctx: ExecutionContext) => app.fetch(request, env, ctx),
+  async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext) {
+    ctx.waitUntil(
+      (async () => {
+        await boot(env);
+        await deliverAlerts(env);
+      })(),
+    );
+  },
+} satisfies ExportedHandler<Env>;
+
+async function ensureSchema(env: Env) {
+  const existing = await env.DB.prepare(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'agents'",
+  ).first();
+  if (existing) return;
+  for (const statement of MIGRATION_SQL.split(";")) {
+    const sql = statement.trim();
+    if (sql) await env.DB.prepare(sql).run();
+  }
+}
+
+async function deliverAlerts(env: Env) {
+  const config = readConfig(env);
+  return runDailyAlerts(fromD1(env.DB), {
+    graceWarningDays: config.graceWarningDays,
+    deliver: async (summary) => {
+      try {
+        return await sendEmail({
+          provider: config.emailProvider,
+          apiKey: config.emailApiKey,
+          from: config.emailFrom,
+          to: summary.agent.email,
+          subject: summary.subject,
+          text: summary.body,
+        });
+      } catch (error) {
+        console.error(error);
+        return "failed";
+      }
+    },
+  });
+}
+
+function accessFor(agent: AgentRow): boolean {
+  return hasProductAccess({
+    subscriptionStatus: agent.subscription_status,
+    trialEndsAt: agent.trial_ends_at,
+    now: new Date().toISOString(),
+  });
+}
+
+async function currentAgent(c: { env: Env; req: { header: (name: string) => string | undefined }; get: (key: "sql") => Sql }): Promise<AgentRow | null> {
+  const token = readCookie(c.req.header("Cookie"), "retain_session");
+  if (!token) return null;
+  const agentId = await c.env.SESSIONS.get(`sess:${token}`);
+  if (!agentId) return null;
+  return (await getAgent(c.get("sql"), agentId)) ?? null;
+}
+
+async function startSession(c: { env: Env; req: { url: string }; header: (name: string, value: string) => void }, agentId: string) {
+  const token = [...crypto.getRandomValues(new Uint8Array(32))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  await c.env.SESSIONS.put(`sess:${token}`, agentId, { expirationTtl: 60 * 60 * 24 * 30 });
+  c.header("Set-Cookie", sessionCookie(token, 60 * 60 * 24 * 30, isSecure(c.req.url)));
+}
+
+async function presentAgent(c: { env: Env; req: { url: string } }, agent: AgentRow) {
+  const creds = await twilioForAgent(agent, readConfig(c.env, c.req.url));
+  return {
+    ...toAgentJson(agent, { twilioReady: Boolean(creds), twilioSource: creds?.source ?? "none" }),
+    access: accessFor(agent),
+  };
+}
+
+async function twilioForAgent(agent: AgentRow, config: ReturnType<typeof readConfig>) {
+  if (agent.twilio_account_sid && agent.twilio_auth_token_enc && agent.twilio_from_number && config.tokenEncryptionKey) {
+    return {
+      accountSid: agent.twilio_account_sid,
+      authToken: await decryptSecret(config.tokenEncryptionKey, agent.twilio_auth_token_enc),
+      from: agent.twilio_from_number,
+      source: "agent" as const,
+    };
+  }
+  if (config.twilioAccountSid && config.twilioAuthToken && config.twilioFromNumber) {
+    return {
+      accountSid: config.twilioAccountSid,
+      authToken: config.twilioAuthToken,
+      from: config.twilioFromNumber,
+      source: "platform" as const,
+    };
+  }
+  return null;
+}
+
+async function ownedDraft(c: Context<AppVars>, id: string) {
+  const message = await getMessage(c.get("sql"), c.get("agent").id, id);
+  if (!message) throw new HttpError("Message not found.", 404);
+  if (message.status !== "draft" && message.status !== "failed" && message.status !== "blocked") {
+    throw new HttpError("This message was already sent.", 400);
+  }
+  return message;
+}
+
+async function applyStripePlan(
+  sql: Sql,
+  plan: Exclude<ReturnType<typeof planStripeEvent>, { action: "ignore" }>,
+) {
+  let agent: AgentRow | undefined;
+  if (plan.agentId) agent = await getAgent(sql, plan.agentId);
+  if (!agent && plan.customerId) {
+    agent = await sql.get<AgentRow>("SELECT * FROM agents WHERE stripe_customer_id = ?", [plan.customerId]);
+  }
+  if (!agent && plan.subscriptionId) {
+    agent = await sql.get<AgentRow>("SELECT * FROM agents WHERE stripe_subscription_id = ?", [plan.subscriptionId]);
+  }
+  if (!agent) return;
+  const now = new Date().toISOString();
+  await sql.run(
+    `UPDATE agents SET
+      subscription_status = ?,
+      stripe_customer_id = COALESCE(?, stripe_customer_id),
+      stripe_subscription_id = COALESCE(?, stripe_subscription_id),
+      trial_ends_at = CASE WHEN ? = 1 THEN ? ELSE trial_ends_at END,
+      updated_at = ?
+     WHERE id = ?`,
+    [
+      plan.status,
+      plan.customerId ?? null,
+      plan.subscriptionId ?? null,
+      plan.trialEndsAt !== undefined ? 1 : 0,
+      plan.trialEndsAt ?? null,
+      now,
+      agent.id,
+    ],
+  );
+}
+
+function policyFromBody(body: Record<string, unknown>): PolicyInput {
+  const date = (value: unknown, label: string) => {
+    if (value == null || value === "") return null;
+    const parsed = parseDate(String(value));
+    if (!parsed) throw new HttpError(`${label} needs a date like YYYY-MM-DD.`, 400);
+    return parsed;
+  };
+  const money = (value: unknown, label: string) => {
+    if (value == null || value === "") return null;
+    const numeric = typeof value === "number" ? value : Number(String(value).replace(/[$,]/g, ""));
+    if (!Number.isFinite(numeric)) throw new HttpError(`${label} needs a number.`, 400);
+    return numeric;
+  };
+  const draft = (value: unknown) => {
+    if (value == null || value === "") return null;
+    const numeric = Number(value);
+    if (!Number.isInteger(numeric) || numeric < 1 || numeric > 31) {
+      throw new HttpError("Draft day must be a number from 1 to 31.", 400);
+    }
+    return numeric;
+  };
+  return {
+    clientName: String(body.clientName ?? ""),
+    phone: String(body.phone ?? ""),
+    carrier: String(body.carrier ?? ""),
+    policyNumber: String(body.policyNumber ?? ""),
+    product: String(body.product ?? ""),
+    faceAmount: money(body.faceAmount, "Face amount"),
+    monthlyPremium: money(body.monthlyPremium, "Monthly premium"),
+    draftDay: draft(body.draftDay),
+    effectiveDate: date(body.effectiveDate, "Effective date"),
+    writingAgent: String(body.writingAgent ?? ""),
+    status: String(body.status ?? ""),
+    notes: String(body.notes ?? ""),
+    lapseReason: String(body.lapseReason ?? ""),
+    dateFlagged: date(body.dateFlagged, "Date flagged"),
+    paidToDate: date(body.paidToDate, "Paid-to date"),
+    graceEnd: date(body.graceEnd, "Grace end"),
+    potentialLapse: Boolean(body.potentialLapse),
+    smsConsent: Boolean(body.smsConsent),
+  };
+}
+
+function sanitizeMapping(value: unknown, headers: string[]): ColumnMapping {
+  const mapping: ColumnMapping = {};
+  const source = (value ?? {}) as Record<string, unknown>;
+  for (const field of IMPORT_FIELDS) {
+    const column = source[field];
+    mapping[field as ImportField] = typeof column === "string" && headers.includes(column) ? column : null;
+  }
+  return mapping;
+}
+
+function sanitizeStatusMap(value: unknown): Record<string, PolicyStatus> {
+  const map: Record<string, PolicyStatus> = {};
+  if (!value || typeof value !== "object") return map;
+  for (const [key, status] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof status === "string" && isStatus(status)) map[key] = status;
+  }
+  return map;
+}
+
+async function readJson(c: { req: { json: () => Promise<unknown> } }): Promise<Record<string, unknown>> {
+  const body = await c.req.json().catch(() => null);
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new HttpError("Request body must be JSON.", 400);
+  return body as Record<string, unknown>;
+}
+
+async function readCsv(c: { req: { json: () => Promise<unknown> } }): Promise<string> {
+  const body = await readJson(c);
+  const csv = String(body.csv ?? "");
+  if (!csv.trim()) throw new HttpError("Choose a CSV file.", 400);
+  if (csv.length > 2_000_000) throw new HttpError("That file is too large. Split it and try again.", 400);
+  return csv;
+}
+
+async function limited(c: { env: Env }, email: string): Promise<boolean> {
+  const key = `login:${email}`;
+  const current = Number((await c.env.SESSIONS.get(key)) ?? "0");
+  if (current >= 8) return true;
+  await c.env.SESSIONS.put(key, String(current + 1), { expirationTtl: 900 });
+  return false;
+}
+
+function readCookie(header: string | undefined, name: string): string | null {
+  if (!header) return null;
+  for (const part of header.split(";")) {
+    const [key, ...rest] = part.trim().split("=");
+    if (key === name) return decodeURIComponent(rest.join("="));
+  }
+  return null;
+}
+
+function sessionCookie(token: string, maxAge: number, secure: boolean): string {
+  const parts = [`retain_session=${token}`, "Path=/", "HttpOnly", "SameSite=Lax", `Max-Age=${maxAge}`];
+  if (secure) parts.push("Secure");
+  return parts.join("; ");
+}
+
+function isSecure(url: string): boolean {
+  return new URL(url).protocol === "https:";
+}
+
+export { app };

@@ -1,0 +1,34 @@
+# Copy to .dev.vars for local development. Wrangler loads this file and does not deploy it.
+# Never put live Stripe keys here. Retain refuses any key that does not start with sk_test_.
+
+BILLING_MODE=preview
+ALLOW_FREE_TRIAL=true
+FREE_TRIAL_DAYS=14
+SEED_ENABLED=true
+SEED_ON_BOOT=true
+GRACE_WARNING_DAYS=7
+APP_URL=http://127.0.0.1:43217
+
+# Stripe test mode. Create a $20/month recurring price in the Stripe test dashboard.
+# STRIPE_SECRET_KEY=sk_test_...
+# STRIPE_WEBHOOK_SECRET=whsec_...
+# STRIPE_PRICE_ID=price_...
+
+# Swappable LLM. Use openai, anthropic, or template. If the key is empty, drafts use templates.
+# LLM_PROVIDER=openai
+# LLM_API_KEY=
+# LLM_MODEL=gpt-4o-mini
+# LLM_BASE_URL=https://api.openai.com
+
+# Platform Twilio number. Each agent can instead save their own credentials in Settings.
+# TWILIO_ACCOUNT_SID=
+# TWILIO_AUTH_TOKEN=
+# TWILIO_FROM_NUMBER=
+
+# Required before agents can store their own Twilio auth tokens (AES-GCM).
+# TOKEN_ENCRYPTION_KEY=
+
+# Morning summary email. Without a key, summaries stay in the in-app Alerts outbox.
+# EMAIL_PROVIDER=resend
+# EMAIL_API_KEY=
+# EMAIL_FROM=Retain <alerts@example.com>

@@ -1,0 +1,5 @@
+Client name,Phone,Carrier,Policy #,Product,Face amount,Monthly premium,Draft day,Effective date,Writing agent,Status,Notes,Lapse reason,Date flagged,Paid-to date,Grace end
+Willa Hart,+1 555-010-0120,Harbor and Pine,HP-88001,Term 10,100000,30,8,2025-05-01,Riley Chen,Active,Fictional practice row,,2026-11-20,2026-11-18,2026-11-28
+Dominic Shah,+1 555-010-0121,Kindling Mutual,KM-2201,IUL,300000,110,12,,Casey Mora,Pending issuance,Waiting on the policy date,,,,,
+Ruth Pellegrino,+1 555-010-0122,Redbird Assurance,RB-15,Whole Life,80000,55,4,2022-03-03,Casey Mora,NSF,Practice row with a status that needs a map,Returned draft,2026-11-21,2026-11-02,2026-11-25
+Elena Voss,+1 555-010-0101,Northstar Life,NS-44021,Term 20,250000,51,3,2024-01-15,Casey Mora,Active,Updates the demo policy if it is already in the book,Paid-to date is past due,2026-11-21,2026-11-17,2026-11-26

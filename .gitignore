@@ -1,0 +1,10 @@
+node_modules
+dist
+.wrangler
+deploy-artifacts
+.dev.vars
+*.log
+.DS_Store
+coverage
+.tsbuildinfo
+worker-configuration.d.ts

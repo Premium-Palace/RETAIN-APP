@@ -1,0 +1,33 @@
+import { Navigate, Route, Routes } from "react-router";
+import { Shell } from "./components/Shell";
+import { AlertsPage } from "./pages/AlertsPage";
+import { LoginPage, SignupPage } from "./pages/AuthPages";
+import { BillingPage } from "./pages/BillingPage";
+import { BookPage } from "./pages/BookPage";
+import { DashboardPage } from "./pages/DashboardPage";
+import { FollowUpsPage } from "./pages/FollowUpsPage";
+import { ImportPage } from "./pages/ImportPage";
+import { MessagesPage } from "./pages/MessagesPage";
+import { SettingsPage } from "./pages/SettingsPage";
+
+export function App() {
+  return (
+    <Routes>
+      <Route path="/login" element={<LoginPage />} />
+      <Route path="/signup" element={<SignupPage />} />
+      <Route element={<Shell />}>
+        <Route path="/" element={<DashboardPage />} />
+        <Route path="/book" element={<BookPage view="book" />} />
+        <Route path="/at-risk" element={<BookPage view="at-risk" />} />
+        <Route path="/pending" element={<BookPage view="pending" />} />
+        <Route path="/follow-ups" element={<FollowUpsPage />} />
+        <Route path="/messages" element={<MessagesPage />} />
+        <Route path="/import" element={<ImportPage />} />
+        <Route path="/alerts" element={<AlertsPage />} />
+        <Route path="/billing" element={<BillingPage />} />
+        <Route path="/settings" element={<SettingsPage />} />
+      </Route>
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
+  );
+}
