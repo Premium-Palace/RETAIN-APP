@@ -12,9 +12,11 @@ import {
   Settings,
   Upload,
 } from "lucide-react";
+import { BRAND_AGENCY } from "../../domain/brand";
 import { useAuth } from "../auth";
 import { api } from "../lib/api";
 import { cn } from "../lib/cn";
+import { AssistantPanel } from "./AssistantPanel";
 
 const links = [
   { to: "/", label: "Desk", icon: LayoutDashboard, end: true },
@@ -92,6 +94,7 @@ export function Shell() {
           <Outlet />
         </main>
       </div>
+      {agent.access ? <AssistantPanel /> : null}
     </div>
   );
 }
@@ -104,7 +107,7 @@ function Brand({ compact = false }: { compact?: boolean }) {
       </span>
       <span>
         <span className="block font-display text-xl leading-none text-inherit">Retain</span>
-        <span className={cn("text-[11px] tracking-wide", compact ? "text-muted" : "text-paper/60")}>AgenCi</span>
+        <span className={cn("block whitespace-nowrap text-[11px] tracking-wide", compact ? "text-muted" : "text-paper/60")}>{BRAND_AGENCY}</span>
       </span>
     </div>
   );

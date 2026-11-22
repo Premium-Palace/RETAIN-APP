@@ -1,12 +1,12 @@
 # Retain
 
-Retain is a policy-retention desk for life insurance agents. Nate Nguyen built it for AgenCi, and agents subscribe at $20 a month. Each agent sees only their own book. The app is an installable PWA, so it works on a phone and on a desktop.
+Retain is a policy-retention desk for life insurance agents. Nate Nguyen built it for Premium Palace, and agents subscribe at $20 a month. Each agent sees only their own book. The app is an installable PWA, so it works on a phone and on a desktop. The agency label comes from `BRAND_AGENCY` in `src/domain/brand.ts`.
 
 ## Why Cloudflare Workers
 
 The app runs as one Cloudflare Worker.
 
-- D1 stores accounts, policies, messages, consent, and the morning email outbox.
+- D1 stores accounts, policies, messages, consent, assistant chats, and the morning email outbox.
 - KV stores sign-in sessions.
 - Cron Triggers run the morning lapse check.
 - The same Worker serves the API and the built PWA.
@@ -55,6 +55,7 @@ To install the PWA, use the browser's install control after the production build
 - Twilio sends only after that approval. Each agent can store their own Account SID, auth token, and from-number. Tokens are encrypted with `TOKEN_ENCRYPTION_KEY`. If an agent has not connected a number, Retain uses the platform `TWILIO_*` variables. If neither is set, sending stays off and drafts still work.
 - Inbound STOP, STOPALL, UNSUBSCRIBE, CANCEL, END, and QUIT opt that phone out for the agent who owns the number, clear consent, and block later sends. START or UNSTOP clears the opt-out and still requires consent to be recorded again. Every inbound and outbound message is logged.
 - The cron at 14:00 UTC flags Active policies whose paid-to date is past due, whose grace period has ended, or whose grace end is inside `GRACE_WARNING_DAYS`. It emails only the policies flagged for the first time that morning. Without an email key, the summary stays on the Alerts page. `POST /api/dev/run-alerts` runs the same job when `SEED_ENABLED=true`.
+- An assistant sits on every page for agents with an active subscription. It can answer questions about retention and Retain, and it can search this agent's book, summarize at-risk and pending policies, explain a flag, preview a CSV import, and propose a new policy, a note, or a follow-up draft. Every write shows a confirm card before it runs. Sending a text still uses Approve and send on that message. Chats are stored per agent. With no `LLM_API_KEY`, the panel says the assistant is not configured and offers a short guide instead of an error.
 
 ## Environment variables
 
@@ -72,10 +73,10 @@ Put secrets in `.dev.vars` locally and in Wrangler secrets for deploy. Do not co
 | `STRIPE_SECRET_KEY` | Stripe secret. Must start with `sk_test_`. |
 | `STRIPE_WEBHOOK_SECRET` | Signing secret from `stripe listen` or the test webhook endpoint. |
 | `STRIPE_PRICE_ID` | Price id for the $20 monthly test price. |
-| `LLM_PROVIDER` | `openai`, `anthropic`, or `template`. Any OpenAI-compatible host works through `LLM_BASE_URL`. |
-| `LLM_API_KEY` | Provider key. Empty means templates only. |
-| `LLM_MODEL` | Model name. Default `gpt-4o-mini` for OpenAI. |
-| `LLM_BASE_URL` | Optional. Default `https://api.openai.com`. |
+| `LLM_PROVIDER` | `openai`, `anthropic`, or `template`. Any OpenAI-compatible host works through `LLM_BASE_URL`. The same setting drives follow-up drafts and the assistant tool calls. |
+| `LLM_API_KEY` | Provider key. Empty means follow-up drafts use templates, and the assistant shows that it is not configured. |
+| `LLM_MODEL` | Model name. Default `gpt-4o-mini` for OpenAI. Used for drafts and the assistant. |
+| `LLM_BASE_URL` | Optional. Default `https://api.openai.com`. Used for OpenAI-compatible drafts and assistant tool calls. |
 | `TWILIO_ACCOUNT_SID` | Platform account, used when an agent has not connected their own. |
 | `TWILIO_AUTH_TOKEN` | Platform auth token. |
 | `TWILIO_FROM_NUMBER` | Platform from-number, E.164. |
@@ -143,7 +144,7 @@ Set `APP_URL` to the workers.dev or custom hostname. In the Stripe test dashboar
 npm test
 ```
 
-The suite covers tenant isolation, subscription gating (including the Stripe test-key refusal and webhook signatures), CSV mapping and de-duplication, and STOP / START opt-out handling. `npm run typecheck` checks the Worker and the client.
+The suite covers tenant isolation, subscription gating (including the Stripe test-key refusal and webhook signatures), CSV mapping and de-duplication, STOP / START opt-out handling, assistant tenant isolation, and the confirm-before-write rule. `npm run typecheck` checks the Worker and the client.
 
 ## Carrier files
 
@@ -152,7 +153,9 @@ Do not commit carrier exports. They contain client personal data. Map them in th
 ## Project layout
 
 - `worker/index.ts` routes, sessions, webhooks, and the cron entry.
-- `src/domain` rules that do not touch the database: statuses, KPIs, CSV planning, templates, opt-out, billing, and the morning flag rules.
+- `src/domain` rules that do not touch the database: statuses, KPIs, CSV planning, templates, opt-out, billing, the morning flag rules, assistant tools, and `BRAND_AGENCY`.
 - `src/server` SQL, seed data, and the Stripe, Twilio, model, and email calls.
 - `src/client` the PWA.
-- `migrations/0001_init.sql` the D1 migration. It is kept identical to `src/server/schema.ts`.
+- `migrations/0001_init.sql` the original D1 migration. It is kept identical to `MIGRATION_SQL` in `src/server/schema.ts`.
+- `migrations/0002_assistant.sql` assistant threads, messages, and confirmations. It is kept identical to `ASSISTANT_SQL`.
+- `public/_headers` sets Content-Type on static files when an upload did not store one.

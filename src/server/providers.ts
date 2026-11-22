@@ -1,5 +1,7 @@
+import type { ToolSpec } from "../domain/assistant";
 import { fillTemplate, templateFor, type DraftKind, type DraftTone, type TemplateFacts } from "../domain/messaging";
 import { assertStripeTestKey } from "../domain/billing";
+import type { ChatTurn, ModelMessage } from "./assistant";
 
 export async function draftWithLlm(options: {
   provider: string;
@@ -210,4 +212,166 @@ export async function sendEmail(options: {
   });
   if (!response.ok) throw new Error(`Email send failed (${response.status})`);
   return "sent";
+}
+
+export async function chatWithTools(options: {
+  provider: string;
+  apiKey: string;
+  model: string;
+  baseUrl: string;
+  messages: ModelMessage[];
+  tools: ToolSpec[];
+}): Promise<ChatTurn> {
+  if (!options.apiKey || options.provider === "template" || options.provider === "") {
+    throw new Error("The assistant model is not configured.");
+  }
+  if (options.provider === "anthropic") return anthropicTools(options);
+  return openaiTools(options);
+}
+
+async function openaiTools(options: {
+  apiKey: string;
+  model: string;
+  baseUrl: string;
+  messages: ModelMessage[];
+  tools: ToolSpec[];
+}): Promise<ChatTurn> {
+  const base = (options.baseUrl || "https://api.openai.com").replace(/\/$/, "");
+  const response = await fetch(`${base}/v1/chat/completions`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${options.apiKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      model: options.model || "gpt-4o-mini",
+      temperature: 0.2,
+      max_tokens: 800,
+      messages: options.messages.map(openAiMessage),
+      tools: options.tools.map((tool) => ({
+        type: "function",
+        function: { name: tool.name, description: tool.description, parameters: tool.parameters },
+      })),
+    }),
+  });
+  if (!response.ok) throw new Error(`LLM request failed (${response.status})`);
+  const payload = (await response.json()) as {
+    choices?: { message?: { content?: string | null; tool_calls?: { id: string; function?: { name?: string; arguments?: string } }[] } }[];
+  };
+  const message = payload.choices?.[0]?.message;
+  return {
+    content: message?.content?.trim() ?? "",
+    toolCalls: (message?.tool_calls ?? []).map((call) => ({
+      id: call.id,
+      name: call.function?.name ?? "",
+      arguments: parseToolArgs(call.function?.arguments),
+    })),
+  };
+}
+
+function openAiMessage(message: ModelMessage): Record<string, unknown> {
+  if (message.role === "tool") {
+    return { role: "tool", tool_call_id: message.toolCallId, content: message.content };
+  }
+  if (message.role === "assistant" && message.toolCalls?.length) {
+    return {
+      role: "assistant",
+      content: message.content || null,
+      tool_calls: message.toolCalls.map((call) => ({
+        id: call.id,
+        type: "function",
+        function: { name: call.name, arguments: JSON.stringify(call.arguments) },
+      })),
+    };
+  }
+  return { role: message.role, content: message.content };
+}
+
+async function anthropicTools(options: {
+  apiKey: string;
+  model: string;
+  messages: ModelMessage[];
+  tools: ToolSpec[];
+}): Promise<ChatTurn> {
+  const system = options.messages
+    .filter((message) => message.role === "system")
+    .map((message) => message.content)
+    .join("\n");
+  const response = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: {
+      "x-api-key": options.apiKey,
+      "anthropic-version": "2023-06-01",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      model: options.model || "claude-3-5-haiku-latest",
+      max_tokens: 800,
+      system,
+      tools: options.tools.map((tool) => ({
+        name: tool.name,
+        description: tool.description,
+        input_schema: tool.parameters,
+      })),
+      messages: anthropicMessages(options.messages.filter((message) => message.role !== "system")),
+    }),
+  });
+  if (!response.ok) throw new Error(`LLM request failed (${response.status})`);
+  const payload = (await response.json()) as {
+    content?: { type?: string; text?: string; id?: string; name?: string; input?: Record<string, unknown> }[];
+  };
+  const blocks = payload.content ?? [];
+  return {
+    content: blocks
+      .filter((block) => block.type === "text")
+      .map((block) => block.text ?? "")
+      .join("")
+      .trim(),
+    toolCalls: blocks
+      .filter((block) => block.type === "tool_use" && block.id && block.name)
+      .map((block) => ({
+        id: block.id ?? "",
+        name: block.name ?? "",
+        arguments: block.input ?? {},
+      })),
+  };
+}
+
+function anthropicMessages(messages: ModelMessage[]): Record<string, unknown>[] {
+  const converted: Record<string, unknown>[] = [];
+  for (const message of messages) {
+    if (message.role === "user") {
+      converted.push({ role: "user", content: message.content });
+      continue;
+    }
+    if (message.role === "assistant") {
+      const content: Record<string, unknown>[] = [];
+      if (message.content) content.push({ type: "text", text: message.content });
+      for (const call of message.toolCalls ?? []) {
+        content.push({ type: "tool_use", id: call.id, name: call.name, input: call.arguments });
+      }
+      converted.push({ role: "assistant", content: content.length ? content : [{ type: "text", text: "" }] });
+      continue;
+    }
+    if (message.role !== "tool") continue;
+    const result = { type: "tool_result", tool_use_id: message.toolCallId, content: message.content };
+    const previous = converted.at(-1);
+    if (previous?.role === "user" && Array.isArray(previous.content)) {
+      (previous.content as Record<string, unknown>[]).push(result);
+    } else {
+      converted.push({ role: "user", content: [result] });
+    }
+  }
+  return converted;
+}
+
+function parseToolArgs(value: string | undefined): Record<string, unknown> {
+  if (!value) return {};
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    return parsed as Record<string, unknown>;
+  } catch {
+    return {};
+  }
 }

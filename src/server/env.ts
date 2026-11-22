@@ -1,6 +1,7 @@
 export interface Env {
   DB: D1Database;
   SESSIONS: KVNamespace;
+  ASSETS?: Fetcher;
   ALLOW_FREE_TRIAL?: string;
   FREE_TRIAL_DAYS?: string;
   BILLING_MODE?: string;

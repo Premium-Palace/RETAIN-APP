@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Link, Navigate, useNavigate } from "react-router";
+import { BRAND_AGENCY } from "../../domain/brand";
 import { useAuth } from "../auth";
 import { Notice } from "../components/Shell";
 import { Button } from "../components/ui/button";
@@ -138,7 +139,7 @@ function AuthFrame({ title, children, footer }: { title: string; children: React
   return (
     <div className="grid min-h-screen lg:grid-cols-2">
       <section className="bg-ink px-6 py-10 text-paper lg:px-12 lg:py-16">
-        <p className="text-xs uppercase tracking-[0.2em] text-paper/50">AgenCi</p>
+        <p className="text-xs uppercase tracking-[0.2em] text-paper/50">{BRAND_AGENCY}</p>
         <h1 className="mt-6 max-w-md font-display text-5xl leading-tight">Retain the policies you already wrote.</h1>
         <p className="mt-4 max-w-md text-paper/75">
           A $20 monthly desk for life insurance agents. See who is about to lapse, import carrier reports, and approve each follow-up text yourself.

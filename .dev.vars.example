@@ -14,7 +14,9 @@ APP_URL=http://127.0.0.1:43217
 # STRIPE_WEBHOOK_SECRET=whsec_...
 # STRIPE_PRICE_ID=price_...
 
-# Swappable LLM. Use openai, anthropic, or template. If the key is empty, drafts use templates.
+# Swappable LLM for follow-up drafts and the in-app assistant.
+# Use openai, anthropic, or template. If the key is empty, drafts use templates
+# and the assistant shows that it is not configured.
 # LLM_PROVIDER=openai
 # LLM_API_KEY=
 # LLM_MODEL=gpt-4o-mini

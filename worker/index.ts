@@ -6,9 +6,18 @@ import { decideSend, draftKindForStatus, ensureOptOut, type DraftTone } from "..
 import { firstName, formatDate, parseDate, phoneDigits } from "../src/domain/values";
 import { decryptSecret, encryptSecret } from "../src/server/crypto";
 import { publicConfig, readConfig, stripeState, type Env } from "../src/server/env";
+import { ensureAssetContentType } from "../src/server/assets";
+import {
+  answerAgent,
+  cancelAssistantAction,
+  confirmAssistantAction,
+  loadAssistant,
+  startThread,
+} from "../src/server/assistant";
 import { runDailyAlerts } from "../src/server/job";
 import { hashPassword, verifyPassword } from "../src/server/passwords";
 import {
+  chatWithTools,
   createCheckoutSession,
   createPortalSession,
   draftWithLlm,
@@ -38,7 +47,7 @@ import {
   type PolicyInput,
 } from "../src/server/repo";
 import { seedBookForAgent, seedDemo } from "../src/server/seed";
-import { MIGRATION_SQL } from "../src/server/schema";
+import { ASSISTANT_SQL, MIGRATION_SQL } from "../src/server/schema";
 import { fromD1, type Sql } from "../src/server/sql";
 
 type AppVars = { Bindings: Env; Variables: { agent: AgentRow; sql: Sql } };
@@ -230,6 +239,8 @@ authed.use("/import/*", requireAccess);
 authed.use("/messages", requireAccess);
 authed.use("/messages/*", requireAccess);
 authed.use("/alerts", requireAccess);
+authed.use("/assistant", requireAccess);
+authed.use("/assistant/*", requireAccess);
 
 authed.get("/kpis", async (c) => {
   const rows = await c.get("sql").all<{ status: string; potential_lapse: number }>(
@@ -435,6 +446,82 @@ authed.post("/messages/:id/approve-send", async (c) => {
   return c.json({ message: saved });
 });
 
+authed.get("/assistant", async (c) => {
+  const threadId = new URL(c.req.url).searchParams.get("threadId");
+  const state = await loadAssistant(c.get("sql"), c.get("agent").id, threadId);
+  return c.json({ configured: assistantReady(c), ...state });
+});
+
+authed.post("/assistant/threads", async (c) => {
+  const thread = await startThread(c.get("sql"), c.get("agent").id, new Date().toISOString());
+  return c.json({ thread }, 201);
+});
+
+authed.post("/assistant/messages", async (c) => {
+  const body = await readJson(c);
+  const config = readConfig(c.env, c.req.url);
+  const configured = assistantReady(c);
+  const result = await answerAgent({
+    sql: c.get("sql"),
+    agent: c.get("agent"),
+    threadId: typeof body.threadId === "string" ? body.threadId : null,
+    text: String(body.text ?? ""),
+    now: new Date().toISOString(),
+    configured,
+    graceWarningDays: config.graceWarningDays,
+    chat: configured
+      ? (messages, tools) =>
+          chatWithTools({
+            provider: config.llmProvider,
+            apiKey: config.llmApiKey,
+            model: config.llmModel,
+            baseUrl: config.llmBaseUrl,
+            messages,
+            tools,
+          })
+      : undefined,
+  });
+  return c.json({ configured, ...result });
+});
+
+authed.post("/assistant/actions/:id/confirm", async (c) => {
+  const config = readConfig(c.env, c.req.url);
+  const agent = c.get("agent");
+  const result = await confirmAssistantAction({
+    sql: c.get("sql"),
+    agent,
+    actionId: c.req.param("id"),
+    now: new Date().toISOString(),
+    draftFollowUp: async ({ policy, tone, agent: draftAgent }) =>
+      draftWithLlm({
+        provider: config.llmProvider,
+        apiKey: config.llmApiKey,
+        model: config.llmModel,
+        baseUrl: config.llmBaseUrl,
+        kind: draftKindForStatus(policy.status),
+        tone,
+        facts: {
+          firstName: firstName(policy.client_name),
+          agentName: draftAgent.name,
+          carrier: policy.carrier,
+          phone: draftAgent.phone || "me",
+          graceDate: policy.grace_end ? formatDate(policy.grace_end) : "",
+        },
+      }),
+  });
+  return c.json(result);
+});
+
+authed.post("/assistant/actions/:id/cancel", async (c) => {
+  const result = await cancelAssistantAction({
+    sql: c.get("sql"),
+    agentId: c.get("agent").id,
+    actionId: c.req.param("id"),
+    now: new Date().toISOString(),
+  });
+  return c.json(result);
+});
+
 authed.get("/alerts", async (c) => {
   const rows = await c.get("sql").all(
     "SELECT id, subject, body, status, created_at FROM email_outbox WHERE agent_id = ? ORDER BY created_at DESC LIMIT 50",
@@ -556,7 +643,21 @@ app.post("/api/twilio/inbound", async (c) => {
 app.route("/api", authed);
 
 export default {
-  fetch: (request: Request, env: Env, ctx: ExecutionContext) => app.fetch(request, env, ctx),
+  async fetch(request: Request, env: Env, ctx: ExecutionContext) {
+    const url = new URL(request.url);
+    if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
+      return app.fetch(request, env, ctx);
+    }
+    if (env.ASSETS && (request.method === "GET" || request.method === "HEAD")) {
+      try {
+        const asset = await env.ASSETS.fetch(request);
+        return ensureAssetContentType(asset, url.pathname);
+      } catch (error) {
+        console.error(error);
+      }
+    }
+    return app.fetch(request, env, ctx);
+  },
   async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext) {
     ctx.waitUntil(
       (async () => {
@@ -571,11 +672,22 @@ async function ensureSchema(env: Env) {
   const existing = await env.DB.prepare(
     "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'agents'",
   ).first();
-  if (existing) return;
-  for (const statement of MIGRATION_SQL.split(";")) {
+  if (!existing) await runSql(env, MIGRATION_SQL);
+  const assistant = await env.DB.prepare(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'assistant_threads'",
+  ).first();
+  if (!assistant) await runSql(env, ASSISTANT_SQL);
+}
+
+async function runSql(env: Env, script: string) {
+  for (const statement of script.split(";")) {
     const sql = statement.trim();
     if (sql) await env.DB.prepare(sql).run();
   }
+}
+
+function assistantReady(c: { env: Env; req: { url: string } }): boolean {
+  return publicConfig(readConfig(c.env, c.req.url)).llmConfigured;
 }
 
 async function deliverAlerts(env: Env) {

@@ -1,0 +1,60 @@
+/*.js
+  Content-Type: text/javascript; charset=utf-8
+/*.mjs
+  Content-Type: text/javascript; charset=utf-8
+/*.css
+  Content-Type: text/css; charset=utf-8
+/*.html
+  Content-Type: text/html; charset=utf-8
+/*.svg
+  Content-Type: image/svg+xml
+/*.png
+  Content-Type: image/png
+/*.jpg
+  Content-Type: image/jpeg
+/*.jpeg
+  Content-Type: image/jpeg
+/*.webp
+  Content-Type: image/webp
+/*.gif
+  Content-Type: image/gif
+/*.ico
+  Content-Type: image/x-icon
+/*.woff
+  Content-Type: font/woff
+/*.woff2
+  Content-Type: font/woff2
+/*.webmanifest
+  Content-Type: application/manifest+json
+/*.json
+  Content-Type: application/json; charset=utf-8
+/*.map
+  Content-Type: application/json; charset=utf-8
+/*.csv
+  Content-Type: text/csv; charset=utf-8
+/*.txt
+  Content-Type: text/plain; charset=utf-8
+/
+  Content-Type: text/html; charset=utf-8
+/login
+  Content-Type: text/html; charset=utf-8
+/signup
+  Content-Type: text/html; charset=utf-8
+/book
+  Content-Type: text/html; charset=utf-8
+/at-risk
+  Content-Type: text/html; charset=utf-8
+/pending
+  Content-Type: text/html; charset=utf-8
+/follow-ups
+  Content-Type: text/html; charset=utf-8
+/messages
+  Content-Type: text/html; charset=utf-8
+/import
+  Content-Type: text/html; charset=utf-8
+/alerts
+  Content-Type: text/html; charset=utf-8
+/billing
+  Content-Type: text/html; charset=utf-8
+/settings
+  Content-Type: text/html; charset=utf-8
