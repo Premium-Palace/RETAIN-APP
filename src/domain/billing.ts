@@ -5,13 +5,26 @@ export type SubscriptionStatus =
   | "past_due"
   | "canceled";
 
+export type CompAccess = {
+  expiresAt: string | null;
+  revokedAt: string | null;
+};
+
 export type AccessInput = {
   subscriptionStatus: string;
   trialEndsAt: string | null;
   now: string;
+  comp?: CompAccess | null;
 };
 
+export function compIsActive(comp: CompAccess | null | undefined, now: string): boolean {
+  if (!comp || comp.revokedAt) return false;
+  if (comp.expiresAt && comp.expiresAt <= now) return false;
+  return true;
+}
+
 export function hasProductAccess(input: AccessInput): boolean {
+  if (compIsActive(input.comp, input.now)) return true;
   if (input.subscriptionStatus === "active") return true;
   if (input.subscriptionStatus === "trialing" && input.trialEndsAt && input.trialEndsAt > input.now) {
     return true;
@@ -19,7 +32,8 @@ export function hasProductAccess(input: AccessInput): boolean {
   return false;
 }
 
-export function accessReason(input: AccessInput): "active" | "trial" | "subscription_required" {
+export function accessReason(input: AccessInput): "active" | "trial" | "comp" | "subscription_required" {
+  if (compIsActive(input.comp, input.now)) return "comp";
   if (input.subscriptionStatus === "active") return "active";
   if (hasProductAccess(input)) return "trial";
   return "subscription_required";

@@ -6,6 +6,10 @@ ALLOW_FREE_TRIAL=true
 FREE_TRIAL_DAYS=14
 SEED_ENABLED=true
 SEED_ON_BOOT=true
+
+# Platform owner emails, comma-separated. Leave this empty in git.
+# When SEED_ENABLED=true, the fictional demo account casey.mora@northwind.example is also an owner.
+# OWNER_EMAILS=
 GRACE_WARNING_DAYS=7
 APP_URL=http://127.0.0.1:43217
 

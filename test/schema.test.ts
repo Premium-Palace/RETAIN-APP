@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { ASSISTANT_SQL, MIGRATION_SQL, TEAMS_SQL } from "../src/server/schema";
+import { ASSISTANT_SQL, COMP_SQL, MIGRATION_SQL, TEAMS_SQL } from "../src/server/schema";
 
 describe("schema", () => {
   it("keeps the Wrangler migration file identical to the runtime schema", () => {
@@ -16,5 +16,10 @@ describe("schema", () => {
   it("keeps the teams migration identical to the runtime schema", () => {
     const file = readFileSync(new URL("../migrations/0003_teams.sql", import.meta.url), "utf8").trim();
     expect(file).toBe(TEAMS_SQL);
+  });
+
+  it("keeps the complimentary access migration identical to the runtime schema", () => {
+    const file = readFileSync(new URL("../migrations/0004_comp.sql", import.meta.url), "utf8").trim();
+    expect(file).toBe(COMP_SQL);
   });
 });

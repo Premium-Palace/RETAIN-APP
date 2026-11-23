@@ -24,6 +24,7 @@ export interface Env {
   TOKEN_ENCRYPTION_KEY?: string;
   SEED_ENABLED?: string;
   SEED_ON_BOOT?: string;
+  OWNER_EMAILS?: string;
 }
 
 export type AppConfig = {
@@ -49,6 +50,7 @@ export type AppConfig = {
   twilioFromNumber: string;
   twilioWebhookUrl: string;
   tokenEncryptionKey: string;
+  ownerEmails: string[];
 };
 
 export function readConfig(env: Env, requestUrl?: string): AppConfig {
@@ -76,7 +78,13 @@ export function readConfig(env: Env, requestUrl?: string): AppConfig {
     twilioFromNumber: env.TWILIO_FROM_NUMBER?.trim() ?? "",
     twilioWebhookUrl: env.TWILIO_WEBHOOK_URL?.trim() ?? "",
     tokenEncryptionKey: env.TOKEN_ENCRYPTION_KEY?.trim() ?? "",
+    ownerEmails: parseOwnerEmails(env.OWNER_EMAILS),
   };
+}
+
+export function parseOwnerEmails(value: string | undefined): string[] {
+  if (!value) return [];
+  return [...new Set(value.split(",").map((item) => item.trim().toLowerCase()).filter(Boolean))];
 }
 
 function positiveInt(value: string | undefined, fallback: number): number {

@@ -18,6 +18,8 @@ export type Agent = {
   brand: Brand;
   teamRole: "manager" | "agent" | null;
   teamId: string | null;
+  platformOwner: boolean;
+  comp: { note: string; expiresAt: string | null } | null;
 };
 
 export type PublicConfig = {

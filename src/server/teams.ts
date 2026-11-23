@@ -1,4 +1,4 @@
-import { hasProductAccess } from "../domain/billing";
+import { hasProductAccess, type CompAccess } from "../domain/billing";
 import {
   buildManifest,
   defaultBrand,
@@ -213,13 +213,26 @@ export async function teamOverview(sql: Sql, agentId: string): Promise<TeamOverv
     [member.team_id],
   );
   const now = new Date().toISOString();
+  const compRows = await sql.all<{ agent_id: string; expires_at: string | null; revoked_at: string | null }>(
+    `SELECT c.agent_id, c.expires_at, c.revoked_at FROM comp_access c
+     JOIN team_members m ON m.agent_id = c.agent_id WHERE m.team_id = ?`,
+    [member.team_id],
+  );
+  const comps = new Map<string, CompAccess>(
+    compRows.map((row) => [row.agent_id, { expiresAt: row.expires_at, revokedAt: row.revoked_at }]),
+  );
   const members = people.map((person) => ({
     id: person.id,
     name: person.name,
     email: person.email,
     role: person.role,
     subscriptionStatus: person.subscription_status,
-    access: hasProductAccess({ subscriptionStatus: person.subscription_status, trialEndsAt: person.trial_ends_at, now }),
+    access: hasProductAccess({
+      subscriptionStatus: person.subscription_status,
+      trialEndsAt: person.trial_ends_at,
+      now,
+      comp: comps.get(person.id) ?? null,
+    }),
   }));
   const invites = await sql.all<{ id: string; code: string }>(
     "SELECT id, code FROM team_invites WHERE team_id = ? ORDER BY created_at DESC",

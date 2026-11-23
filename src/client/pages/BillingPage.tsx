@@ -14,6 +14,7 @@ type Billing = {
   billingMode: "preview" | "stripe";
   stripe: "off" | "test" | "refused";
   priceLabel: string;
+  comp: { note: string; expiresAt: string | null } | null;
 };
 
 export function BillingPage() {
@@ -76,10 +77,19 @@ export function BillingPage() {
     <div className="mx-auto max-w-xl space-y-5">
       <header>
         <p className="text-xs uppercase tracking-[0.18em] text-muted">Subscription</p>
-        <h1 className="mt-2 font-display text-4xl">{billing?.priceLabel ?? "$20/month"}</h1>
+        <h1 className="mt-2 font-display text-4xl">{billing?.comp ? "Complimentary access" : billing?.priceLabel ?? "$20/month"}</h1>
+        {billing?.comp ? (
+          <p className="mt-3 inline-flex rounded-full border border-teal/40 bg-teal/10 px-3 py-1 text-sm font-medium text-teal-dark">
+            Complimentary access
+          </p>
+        ) : null}
         <p className="mt-2 text-sm text-muted">
-          The book, import, follow-ups, and alerts stay locked until the subscription is active. Stripe runs in test mode only.
+          {billing?.comp
+            ? "The desk, assistant, texts, and alerts are unlocked without a Stripe subscription. If this grant is revoked or expires, the usual $20 monthly seat applies again. Your book stays put."
+            : "The book, import, follow-ups, and alerts stay locked until the subscription is active. Stripe runs in test mode only."}
         </p>
+        {billing?.comp?.expiresAt ? <p className="text-sm text-muted">This grant runs through {formatDate(billing.comp.expiresAt.slice(0, 10))}.</p> : null}
+        {billing?.comp?.note ? <p className="text-sm text-muted">Note: {billing.comp.note}</p> : null}
       </header>
       {error ? <Notice>{error}</Notice> : null}
       {checkoutState === "success" ? (
@@ -93,7 +103,7 @@ export function BillingPage() {
           <p className="mt-2 text-sm text-muted">Trial ends {formatDate(billing.trialEndsAt.slice(0, 10))}.</p>
         ) : null}
         <div className="mt-5 flex flex-wrap gap-2">
-          {billing?.stripe === "test" ? (
+          {billing?.comp ? null : billing?.stripe === "test" ? (
             <Button disabled={pending} onClick={() => void checkout()}>
               Subscribe in Stripe test mode
             </Button>
@@ -103,7 +113,7 @@ export function BillingPage() {
               Customer Portal
             </Button>
           ) : null}
-          {billing?.billingMode === "preview" ? (
+          {billing?.billingMode === "preview" && !billing.comp ? (
             <Button variant="ink" disabled={pending || billing.access} onClick={() => void preview()}>
               {billing.access ? "Preview subscription is on" : "Activate preview subscription"}
             </Button>
@@ -113,12 +123,16 @@ export function BillingPage() {
           </Button>
         </div>
         <div className="mt-5 space-y-2 text-sm text-muted">
-          {billing?.billingMode === "preview" ? (
-            <p>This local preview can unlock the app without a card. It does not create a Stripe charge. Add an sk_test key when you want real Checkout.</p>
-          ) : null}
-          {billing?.stripe === "off" ? <p>Stripe test keys are not set, so Checkout is off.</p> : null}
-          {billing?.stripe === "refused" ? <p>A live Stripe key was found. Retain will not use it. Replace it with a test key.</p> : null}
-          {billing?.stripe === "test" ? <p>Stripe test mode is connected. Use a test card such as 4242 4242 4242 4242.</p> : null}
+          {billing?.comp ? null : (
+            <>
+              {billing?.billingMode === "preview" ? (
+                <p>This local preview can unlock the app without a card. It does not create a Stripe charge. Add an sk_test key when you want real Checkout.</p>
+              ) : null}
+              {billing?.stripe === "off" ? <p>Stripe test keys are not set, so Checkout is off.</p> : null}
+              {billing?.stripe === "refused" ? <p>A live Stripe key was found. Retain will not use it. Replace it with a test key.</p> : null}
+              {billing?.stripe === "test" ? <p>Stripe test mode is connected. Use a test card such as 4242 4242 4242 4242.</p> : null}
+            </>
+          )}
         </div>
       </section>
     </div>

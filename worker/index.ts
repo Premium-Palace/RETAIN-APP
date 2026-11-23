@@ -47,7 +47,17 @@ import {
   type PolicyInput,
 } from "../src/server/repo";
 import { seedBookForAgent, seedDemo } from "../src/server/seed";
-import { ASSISTANT_SQL, MIGRATION_SQL, TEAMS_SQL } from "../src/server/schema";
+import { ASSISTANT_SQL, COMP_SQL, MIGRATION_SQL, TEAMS_SQL } from "../src/server/schema";
+import {
+  assertPlatformOwner,
+  compInput,
+  getComp,
+  grantComp,
+  isPlatformOwner,
+  listDirectory,
+  promoteManager,
+  revokeComp,
+} from "../src/server/admin";
 import {
   clearTeamLogo,
   createInvite,
@@ -171,7 +181,8 @@ app.post("/api/auth/logout", async (c) => {
 app.get("/api/me", async (c) => {
   const agent = await currentAgent(c);
   if (!agent) return c.json({ agent: null, brand: defaultBrand() });
-  return c.json({ agent: await presentAgent(c, agent), access: accessFor(agent) });
+  const presented = await presentAgent(c, agent);
+  return c.json({ agent: presented, access: presented.access });
 });
 
 app.get("/api/manifest.webmanifest", async (c) => {
@@ -204,8 +215,18 @@ app.get("/api/brand/:slug", async (c) => {
 });
 
 const requireAccess: MiddlewareHandler<AppVars> = async (c, next) => {
-  if (!accessFor(c.get("agent"))) {
+  if (!(await accessFor(c.get("sql"), c.get("agent")))) {
     return c.json({ error: "An active subscription is required." }, 402);
+  }
+  await next();
+};
+
+const requireOwner: MiddlewareHandler<AppVars> = async (c, next) => {
+  try {
+    assertPlatformOwner(c.get("agent").email, readConfig(c.env, c.req.url));
+  } catch (error) {
+    if (error instanceof HttpError) return c.json({ error: error.message }, 403);
+    throw error;
   }
   await next();
 };
@@ -219,17 +240,21 @@ authed.use("*", async (c, next) => {
   return next();
 });
 
-authed.get("/billing", (c) => {
+authed.get("/billing", async (c) => {
   const agent = c.get("agent");
   const config = readConfig(c.env, c.req.url);
+  const comp = await getComp(c.get("sql"), agent.id);
+  const now = new Date().toISOString();
+  const activeComp = comp && !comp.revoked_at && (!comp.expires_at || comp.expires_at > now) ? comp : null;
   return c.json({
     status: agent.subscription_status,
     trialEndsAt: agent.trial_ends_at,
-    access: accessFor(agent),
+    access: await accessFor(c.get("sql"), agent),
     customer: Boolean(agent.stripe_customer_id),
     billingMode: config.billingMode,
     stripe: stripeState(config),
     priceLabel: "$20/month",
+    comp: activeComp ? { note: activeComp.note, expiresAt: activeComp.expires_at } : null,
   });
 });
 
@@ -289,6 +314,8 @@ authed.use("/assistant", requireAccess);
 authed.use("/assistant/*", requireAccess);
 authed.use("/team", requireAccess);
 authed.use("/team/*", requireAccess);
+authed.use("/admin", requireOwner);
+authed.use("/admin/*", requireOwner);
 
 authed.get("/kpis", async (c) => {
   const rows = await c.get("sql").all<{ status: string; potential_lapse: number }>(
@@ -607,6 +634,37 @@ authed.patch("/settings", async (c) => {
   return c.json({ agent: saved ? await presentAgent(c, saved) : null });
 });
 
+authed.get("/admin/users", async (c) => {
+  const config = readConfig(c.env, c.req.url);
+  return c.json(await listDirectory(c.get("sql"), c.get("agent").email, config, new Date().toISOString()));
+});
+
+authed.post("/admin/comp", async (c) => {
+  const body = await readJson(c);
+  const config = readConfig(c.env, c.req.url);
+  const agent = c.get("agent");
+  return c.json(
+    await grantComp(
+      c.get("sql"),
+      agent,
+      String(body.agentId ?? ""),
+      { note: typeof body.note === "string" ? body.note : "", expiresAt: typeof body.expiresAt === "string" ? body.expiresAt : null },
+      new Date().toISOString(),
+      config,
+    ),
+  );
+});
+
+authed.post("/admin/comp/:agentId/revoke", async (c) => {
+  const config = readConfig(c.env, c.req.url);
+  return c.json(await revokeComp(c.get("sql"), c.get("agent"), c.req.param("agentId"), new Date().toISOString(), config));
+});
+
+authed.post("/admin/promote/:agentId", async (c) => {
+  const config = readConfig(c.env, c.req.url);
+  return c.json(await promoteManager(c.get("sql"), c.get("agent"), c.req.param("agentId"), new Date().toISOString(), config));
+});
+
 authed.get("/team", async (c) => c.json(await teamOverview(c.get("sql"), c.get("agent").id)));
 
 authed.post("/team", async (c) => {
@@ -764,6 +822,8 @@ async function ensureSchema(env: Env) {
   if (!assistant) await runSql(env, ASSISTANT_SQL);
   const teams = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'teams'").first();
   if (!teams) await runSql(env, TEAMS_SQL);
+  const comp = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'comp_access'").first();
+  if (!comp) await runSql(env, COMP_SQL);
 }
 
 async function runSql(env: Env, script: string) {
@@ -799,11 +859,14 @@ async function deliverAlerts(env: Env) {
   });
 }
 
-function accessFor(agent: AgentRow): boolean {
+async function accessFor(sql: Sql, agent: AgentRow): Promise<boolean> {
+  const now = new Date().toISOString();
+  const comp = await getComp(sql, agent.id);
   return hasProductAccess({
     subscriptionStatus: agent.subscription_status,
     trialEndsAt: agent.trial_ends_at,
-    now: new Date().toISOString(),
+    now,
+    comp: compInput(comp),
   });
 }
 
@@ -822,14 +885,26 @@ async function startSession(c: { env: Env; req: { url: string }; header: (name: 
 }
 
 async function presentAgent(c: { env: Env; req: { url: string } }, agent: AgentRow) {
-  const creds = await twilioForAgent(agent, readConfig(c.env, c.req.url));
-  const extras = await presentationExtras(fromD1(c.env.DB), agent.id);
+  const config = readConfig(c.env, c.req.url);
+  const sql = fromD1(c.env.DB);
+  const creds = await twilioForAgent(agent, config);
+  const extras = await presentationExtras(sql, agent.id);
+  const now = new Date().toISOString();
+  const comp = await getComp(sql, agent.id);
+  const compActive = comp ? hasProductAccess({
+    subscriptionStatus: "inactive",
+    trialEndsAt: null,
+    now,
+    comp: compInput(comp),
+  }) : false;
   return {
     ...toAgentJson(agent, { twilioReady: Boolean(creds), twilioSource: creds?.source ?? "none" }),
-    access: accessFor(agent),
+    access: await accessFor(sql, agent),
     brand: extras.brand,
     teamRole: extras.teamRole,
     teamId: extras.teamId,
+    platformOwner: isPlatformOwner(agent.email, config),
+    comp: compActive && comp ? { note: comp.note, expiresAt: comp.expires_at } : null,
   };
 }
 

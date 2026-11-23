@@ -11,6 +11,7 @@ import {
   MessageSquare,
   Palette,
   Settings,
+  Shield,
   Upload,
 } from "lucide-react";
 import { defaultBrand } from "../../domain/brand";
@@ -39,8 +40,9 @@ export function Shell() {
   useDocumentBrand(agent ? brand : null);
   if (loading) return <FullPage label="Opening..." />;
   if (!agent) return <Navigate to="/login" replace />;
-  const open = location.pathname === "/billing" || location.pathname === "/settings";
+  const open = location.pathname === "/billing" || location.pathname === "/settings" || (location.pathname === "/admin" && agent.platformOwner);
   if (!agent.access && !open) return <Navigate to="/billing" replace />;
+  if (location.pathname === "/admin" && !agent.platformOwner) return <Navigate to="/" replace />;
 
   async function logout() {
     await api("/api/auth/logout", { method: "POST" });
@@ -48,7 +50,11 @@ export function Shell() {
     window.location.reload();
   }
 
-  const nav = agent.teamRole === "manager" ? [...links, { to: "/branding", label: "Branding", icon: Palette }] : links;
+  const nav = [
+    ...links,
+    ...(agent.teamRole === "manager" ? [{ to: "/branding", label: "Branding", icon: Palette }] : []),
+    ...(agent.platformOwner ? [{ to: "/admin", label: "Admin", icon: Shield }] : []),
+  ];
 
   return (
     <div className="min-h-screen md:grid md:grid-cols-[240px_1fr]" style={brandStyle(brand)}>

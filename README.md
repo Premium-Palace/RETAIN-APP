@@ -58,6 +58,7 @@ To install the PWA, use the browser's install control after the production build
 - An assistant sits on every page for agents with an active subscription. It can answer questions about retention and Retain, and it can search this agent's book, summarize at-risk and pending policies, explain a flag, preview a CSV import, and propose a new policy, a note, or a follow-up draft. Every write shows a confirm card before it runs. Sending a text still uses Approve and send on that message. Chats are stored per agent. With no `LLM_API_KEY`, the panel says the assistant is not configured and offers a short guide instead of an error.
 - Teams have a manager and agents. A manager creates the team, shares an invite code (no email is sent), and can remove someone. Removing a person does not delete their book. Agents never see another agent's clients. Managers see team counts only: people, active seats, policies, at risk, pending, and lapsed. Billing stays $20 a month per person. A team does not add a shared seat.
 - Branding is a manager page. It sets the app name, agency label, logo (PNG, JPG, or WebP, 512KB), primary and accent colors, support email and phone, the sign-in link `/t/<slug>`, and the Powered by Retain line. The signed-in desk, assistant name, page title, and manifest use that brand. `{AgencyName}` in a follow-up template is replaced with the agency label. The demo team is Premium Palace, with Casey as manager and Jordan as an agent. Its sign-in is `/t/premium-palace` and the sample app name is Palace Desk.
+- The platform owner is separate from a team manager. Set `OWNER_EMAILS` to a comma-separated list. Do not commit a personal address. While `SEED_ENABLED=true`, the fictional demo account casey.mora@northwind.example is also an owner. `/admin` lists every account. The owner can grant complimentary access with an optional note and expiry, revoke it, and make someone a manager of their existing team. A comp unlocks the desk, assistant, texts, and alerts with no Stripe subscription. Revoking it, or passing the expiry, locks the app again and keeps their book. People invited by a comped manager still need their own subscription unless they are comped too. Grants and revokes are stored in `admin_audit`.
 
 ## Environment variables
 
@@ -72,6 +73,7 @@ Put secrets in `.dev.vars` locally and in Wrangler secrets for deploy. Do not co
 | `APP_URL` | Public origin, used for Checkout return URLs. Example: `http://127.0.0.1:43217`. |
 | `SEED_ENABLED` | `true` shows demo accounts and the manual morning check. Leave unset in production. |
 | `SEED_ON_BOOT` | `true` loads the fictional book on startup. Leave unset in production. |
+| `OWNER_EMAILS` | Comma-separated platform owner emails. Not a secret, but do not commit a personal address. With `SEED_ENABLED=true`, casey.mora@northwind.example is an owner as well. |
 | `STRIPE_SECRET_KEY` | Stripe secret. Must start with `sk_test_`. |
 | `STRIPE_WEBHOOK_SECRET` | Signing secret from `stripe listen` or the test webhook endpoint. |
 | `STRIPE_PRICE_ID` | Price id for the $20 monthly test price. |
@@ -161,4 +163,5 @@ Do not commit carrier exports. They contain client personal data. Map them in th
 - `migrations/0001_init.sql` the original D1 migration. It is kept identical to `MIGRATION_SQL` in `src/server/schema.ts`.
 - `migrations/0002_assistant.sql` assistant threads, messages, and confirmations. It is kept identical to `ASSISTANT_SQL`.
 - `migrations/0003_teams.sql` teams, memberships, and invite codes. It is kept identical to `TEAMS_SQL`. Apply it on the remote D1 database before the next deploy. Logos live in that table, not in KV.
+- `migrations/0004_comp.sql` complimentary access and the owner audit log. It is kept identical to `COMP_SQL`. Apply it with the other remote migrations before the next deploy. Set `OWNER_EMAILS` in the Worker vars at that time.
 - `public/_headers` sets Content-Type on static files when an upload did not store one.

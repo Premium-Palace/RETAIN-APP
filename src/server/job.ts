@@ -1,5 +1,6 @@
 import { evaluateAlert } from "../domain/alerts";
 import { hasProductAccess } from "../domain/billing";
+import { compMap } from "./admin";
 import { todayIso } from "../domain/values";
 import type { AgentRow, PolicyRow } from "./repo";
 import type { Sql } from "./sql";
@@ -23,6 +24,7 @@ export async function runDailyAlerts(
   const today = todayIso(now);
   const stamp = now.toISOString();
   const agents = await sql.all<AgentRow>("SELECT * FROM agents");
+  const comps = await compMap(sql);
   const summaries: AlertSummary[] = [];
   for (const agent of agents) {
     if (
@@ -30,6 +32,7 @@ export async function runDailyAlerts(
         subscriptionStatus: agent.subscription_status,
         trialEndsAt: agent.trial_ends_at,
         now: stamp,
+        comp: comps.get(agent.id) ?? null,
       })
     ) {
       continue;
