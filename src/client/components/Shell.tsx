@@ -7,6 +7,7 @@ import {
   ClipboardList,
   CreditCard,
   FileSpreadsheet,
+  GitBranch,
   KeyRound,
   LayoutDashboard,
   Library,
@@ -32,6 +33,7 @@ import { Button } from "./ui/button";
 
 const areas: { match: string; label: string; subtitle: string }[] = [
   { match: "/hq", label: "Agency HQ", subtitle: "Agency HQ" },
+  { match: "/pipeline", label: "My Pipeline", subtitle: "My Pipeline" },
   { match: "/tracker", label: "Tracker", subtitle: "Tracker" },
   { match: "/book", label: "Book of Business", subtitle: "Book of Business" },
   { match: "/crm", label: "CRM", subtitle: "CRM" },
@@ -87,6 +89,7 @@ export function Shell() {
   const canManage = agent.teamRole === "manager" || agent.platformOwner;
   const nav: NavItem[] = [
     ...(canManage ? [{ to: "/hq", label: "Agency HQ", icon: LayoutDashboard }] : []),
+    { to: "/pipeline", label: "My Pipeline", icon: GitBranch },
     { to: "/tracker", label: "Tracker", icon: ClipboardList },
     { to: "/book", label: "Book of Business", icon: Library },
     { to: "/crm", label: "CRM", icon: Users },

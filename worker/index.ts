@@ -66,6 +66,7 @@ import { cleanMapping, cleanStatusMap, commitCarrierImport, listImportPresets, p
 import { acceptOwnerInvite, createOwnerInvite, getOwnerInvite, listOwnerInvites, previewOwnerInvite, revokeOwnerInvite } from "../src/server/owner-invites";
 import { timeframeRange, type Timeframe } from "../src/domain/pipeline";
 import { agencyPolicies, agencySummary, endOfDay, listRecruits, saveRecruit } from "../src/server/agency";
+import { myPipeline } from "../src/server/my-pipeline";
 import { addCatalogProduct, addExpense, attention, listCatalog, listDeals, markIssuePaid, setGoal, submitDeal, tracker, updateDeal, upsertKpi, ensureCatalog } from "../src/server/desk";
 import { addContact, addTask, crmBoard, leaderboard, licenseTable, listDirectory as listCarrierDirectory, listWorksheets, saveWorksheet, toggleTask, updateDirectory, updateLicenseRow } from "../src/server/workspace";
 import { AGENCY_SQL, ASSISTANT_SQL, CARRIERS_SQL, COMP_SQL, DOCUMENTS_SQL, MIGRATION_SQL, OWNER_INVITES_SQL, PIPELINE_SQL, SIGN_IN_SQL, TEAMS_SQL, WORKSPACE_SQL } from "../src/server/schema";
@@ -100,6 +101,7 @@ import {
   clearTeamLogo,
   createInvite,
   createTeam,
+  getMembership,
   joinTeam,
   logoForSlug,
   manifestFor,
@@ -434,6 +436,7 @@ authed.use("/goal", requireAccess);
 authed.use("/tracker", requireAccess);
 authed.use("/attention", requireAccess);
 authed.use("/agency/*", requireAccess);
+authed.use("/pipeline", requireAccess);
 authed.use("/crm", requireAccess);
 authed.use("/crm/*", requireAccess);
 authed.use("/leaderboard", requireAccess);
@@ -610,6 +613,24 @@ authed.get("/tracker", async (c) => {
     cardFrom: range.from,
     cardTo: range.to,
     today,
+  }));
+});
+
+authed.get("/pipeline", async (c) => {
+  const url = new URL(c.req.url);
+  const config = readConfig(c.env, c.req.url);
+  const agent = c.get("agent");
+  const member = await getMembership(c.get("sql"), agent.id);
+  const manager = member?.role === "manager" || isPlatformOwner(agent.email, config);
+  const view = url.searchParams.get("view") === "downline" ? "downline" : "mine";
+  return c.json(await myPipeline(c.get("sql"), agent.id, {
+    view,
+    manager,
+    timeframe: (url.searchParams.get("timeframe") || "mtd") as Timeframe,
+    today: new Date().toISOString().slice(0, 10),
+    from: url.searchParams.get("from") ?? "",
+    to: url.searchParams.get("to") ?? "",
+    agentId: url.searchParams.get("agentId") ?? "",
   }));
 });
 
