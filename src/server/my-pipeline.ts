@@ -133,3 +133,73 @@ async function policiesFor(sql: Sql, ids: string[]) {
 function sum(values: number[]) {
   return Math.round(values.reduce((total, value) => total + Number(value || 0), 0) * 100) / 100;
 }
+
+type Person = { id: string; name: string; team_id: string; team_name: string; role: string; parent_team_id: string | null };
+
+export async function platformDesk(sql: Sql, input: { timeframe: Timeframe; today: string; from?: string; to?: string; teamId?: string; agentId?: string }) {
+  const people = await sql.all<Person>(
+    `SELECT a.id, a.name, COALESCE(m.team_id, '') AS team_id, COALESCE(t.name, '') AS team_name, COALESCE(m.role, 'agent') AS role, t.parent_team_id
+     FROM agents a
+     LEFT JOIN team_members m ON m.agent_id = a.id
+     LEFT JOIN teams t ON t.id = m.team_id
+     ORDER BY a.name`,
+  );
+  const teams = await sql.all<{ id: string; name: string; parent_team_id: string | null }>("SELECT id, name, parent_team_id FROM teams ORDER BY name");
+  const teamIds = input.teamId ? descendantIds(teams, input.teamId) : null;
+  const scoped = people.filter((person) => !teamIds || teamIds.includes(person.team_id));
+  const range = timeframeRange(input.timeframe, input.today, { from: input.from, to: input.to });
+  const deals = (await policiesFor(sql, scoped.map((person) => person.id))).filter((row) => inRange((row.sold_date || row.created_at).slice(0, 10), range));
+  const presented = deals.map((row) => present(row, scoped.map((person) => ({ id: person.id, name: person.name, viewOnly: true })), input.today));
+  const visible = input.agentId ? presented.filter((row) => row.agentId === input.agentId) : presented;
+  const recruits = scoped.length
+    ? await sql.all<{ id: string; name: string; stage: string; owner_agent_id: string }>(
+        `SELECT id, name, stage, owner_agent_id FROM recruits WHERE owner_agent_id IN (${scoped.map(() => "?").join(",")}) ORDER BY name`,
+        scoped.map((person) => person.id),
+      )
+    : [];
+  return {
+    teams: teams.map((team) => ({ id: team.id, name: team.name })),
+    agents: scoped.map((person) => ({
+      id: person.id,
+      name: person.name,
+      teamName: person.team_name,
+      role: person.role,
+      submitted: presented.filter((row) => row.agentId === person.id).length,
+      premium: sum(presented.filter((row) => row.agentId === person.id && row.pipeline !== "Cancelled").map((row) => row.annualPremium)),
+    })),
+    summary: {
+      premium: sum(visible.filter((row) => row.pipeline !== "Cancelled").map((row) => row.annualPremium)),
+      byStatus: STATUSES.map((status) => ({ status, count: visible.filter((row) => row.pipeline === status).length })),
+    },
+    policies: visible,
+    recruits: recruits.map((row) => ({ ...row, owner: scoped.find((person) => person.id === row.owner_agent_id)?.name ?? "" })),
+    hierarchy: teamTree(teams.filter((team) => !teamIds || teamIds.includes(team.id)), scoped, null, 0),
+  };
+}
+
+function descendantIds(teams: { id: string; parent_team_id: string | null }[], rootId: string) {
+  const ids = [rootId];
+  let added = true;
+  while (added) {
+    added = false;
+    for (const team of teams) {
+      if (team.parent_team_id && ids.includes(team.parent_team_id) && !ids.includes(team.id)) {
+        ids.push(team.id);
+        added = true;
+      }
+    }
+  }
+  return ids;
+}
+
+function teamTree(teams: { id: string; name: string; parent_team_id: string | null }[], people: Person[], parentId: string | null, depth: number): { id: string; name: string; depth: number; people: string[]; children: ReturnType<typeof teamTree> }[] {
+  return teams
+    .filter((team) => (team.parent_team_id ?? null) === parentId)
+    .map((team) => ({
+      id: team.id,
+      name: team.name,
+      depth,
+      people: people.filter((person) => person.team_id === team.id).map((person) => person.name),
+      children: teamTree(teams, people, team.id, depth + 1),
+    }));
+}

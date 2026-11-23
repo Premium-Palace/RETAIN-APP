@@ -524,3 +524,16 @@ CREATE TABLE worksheets (
 
 CREATE INDEX idx_worksheets_agent ON worksheets(agent_id, updated_at);
 `.trim();
+
+export const PLATFORM_SQL = `
+ALTER TABLE agents ADD COLUMN email_needs_review INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE agents ADD COLUMN plan_label TEXT NOT NULL DEFAULT '';
+ALTER TABLE admin_audit ADD COLUMN old_value TEXT NOT NULL DEFAULT '';
+ALTER TABLE admin_audit ADD COLUMN new_value TEXT NOT NULL DEFAULT '';
+
+CREATE TABLE platform_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+`.trim();

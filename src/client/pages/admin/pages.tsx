@@ -151,7 +151,7 @@ export function AdminAccountsPage() {
   const { data, error } = useOwnerQuery<{ accounts: Account[] }>(query);
   return (
     <div className="space-y-4">
-      <PageTitle kicker="Owner" title="Accounts" text="Everyone on the service. Search by name, email, or team, and filter by status." />
+      <PageTitle kicker="Owner" title="Users" text="Everyone on the platform. Search by name, email, or team, then open a profile to edit it." />
       {error ? <Notice>{error}</Notice> : null}
       <div className="flex flex-col gap-2 sm:flex-row">
         <Input aria-label="Search accounts" placeholder="Search name, email, or team" value={q} onChange={(event) => setQ(event.target.value)} />
@@ -453,10 +453,12 @@ export function AdminAuditPage() {
 type Detail = Account & {
   phone: string;
   disabled: boolean;
+  emailNeedsReview: boolean;
+  planLabel: string;
   stripeCustomerId: string | null;
   stripeSubscriptionId: string | null;
   cancelAtPeriodEnd: boolean;
-  audit: { id: string; action: string; note: string; created_at: string; actor_email?: string }[];
+  audit: { id: string; action: string; note: string; old_value?: string; new_value?: string; created_at: string; actor_email?: string }[];
 };
 
 export function AccountDetailPage() {
@@ -473,6 +475,8 @@ export function AccountDetailPage() {
   const [expiresAt, setExpiresAt] = useState("");
   const [trialEnd, setTrialEnd] = useState("");
   const [resetUrl, setResetUrl] = useState("");
+  const [plan, setPlan] = useState("$20/month");
+  const [stripeNote, setStripeNote] = useState("");
 
   useEffect(() => {
     if (!data) return;
@@ -524,6 +528,7 @@ export function AccountDetailPage() {
         {info ? <div className="mt-3"><Notice tone="ok">{info}</Notice></div> : null}
         {!data ? <p className="mt-4 text-sm text-muted">Loading account...</p> : (
           <div className="mt-4 space-y-4">
+            {data.emailNeedsReview ? <Notice>This email was changed by an admin and needs review before it is treated as confirmed.</Notice> : null}
             <section className="rounded-2xl border border-line bg-card p-4">
               <h2 className="font-display text-2xl">Profile</h2>
               <div className="mt-3 grid gap-2">
@@ -549,13 +554,13 @@ export function AccountDetailPage() {
             </section>
             <section className="rounded-2xl border border-line bg-card p-4">
               <h2 className="font-display text-2xl">Status</h2>
-              <p className="mt-2 text-sm text-muted">{data.disabled ? "Sign-in is blocked. The book is still stored." : "Sign-in is allowed."}</p>
+              <p className="mt-2 text-sm text-muted">{data.disabled ? "Suspended. Sign-in is blocked. The book is still stored." : "Active. Sign-in is allowed."}</p>
               <Button type="button" className="mt-3" variant="outline" onClick={() => ask(data.disabled ? "Enable sign-in?" : "Disable sign-in? The book stays.", async () => {
                 await api(`/api/admin/accounts/${accountId}/status`, { method: "POST", body: JSON.stringify({ disabled: !data.disabled }) });
                 setInfo(data.disabled ? "Account enabled." : "Account disabled.");
                 reload();
               })}>
-                {data.disabled ? "Enable account" : "Disable account"}
+                {data.disabled ? "Mark active" : "Suspend"}
               </Button>
             </section>
             <section id="subscription" className="rounded-2xl border border-line bg-card p-4">
@@ -593,7 +598,21 @@ export function AccountDetailPage() {
                 </div>
                 <p className="text-sm text-muted">Stripe customer: {data.stripeCustomerId ?? "None"}</p>
                 <p className="text-sm text-muted">Stripe subscription: {data.stripeSubscriptionId ?? "None"}{data.cancelAtPeriodEnd ? " (cancels at period end)" : ""}</p>
-                <p className="text-sm text-muted">Stripe changes stay off in preview mode. They run only with a test key.</p>
+                <p className="text-sm text-muted">Card numbers are never stored or shown. Changes go through Stripe.</p>
+              <label className="grid gap-1 text-sm">Plan
+                <select aria-label="Plan" className="h-10 rounded-lg border border-line bg-card px-3" value={plan} onChange={(event) => setPlan(event.target.value)}>
+                  <option>$20/month</option>
+                  <option>Complimentary</option>
+                  <option>Free</option>
+                </select>
+              </label>
+              <Button type="button" variant="outline" onClick={() => ask("Change the plan label? No card data is saved.", async () => {
+                await api(`/api/admin/accounts/${accountId}/plan`, { method: "POST", body: JSON.stringify({ planLabel: plan }) });
+                setInfo("Plan updated.");
+                reload();
+              })}>Change plan</Button>
+              <Button type="button" variant="outline" onClick={() => void api<{ message: string }>(`/api/admin/accounts/${accountId}/stripe-portal`, { method: "POST" }).then((result) => setStripeNote(result.message))}>Open in Stripe</Button>
+              {stripeNote ? <p className="text-sm text-muted">{stripeNote}</p> : null}
                 <div className="flex flex-wrap gap-2">
                   <Button type="button" variant="outline" disabled={stripeOff} onClick={() => ask("Cancel this Stripe subscription at period end?", async () => {
                     await api(`/api/admin/accounts/${accountId}/stripe`, { method: "POST", body: JSON.stringify({ action: "cancel" }) });
@@ -633,6 +652,7 @@ export function AccountDetailPage() {
                   <li key={item.id} className="rounded-lg bg-paper px-3 py-2">
                     {item.action} · {item.actor_email ?? "Owner"} · {item.created_at.slice(0, 16).replace("T", " ")}
                     {item.note ? ` · ${item.note}` : ""}
+                    {item.old_value || item.new_value ? <span className="mt-1 block text-xs text-muted">{item.old_value || "—"} → {item.new_value || "—"}</span> : null}
                   </li>
                 )) : <li className="text-muted">No admin actions for this account yet.</li>}
               </ul>

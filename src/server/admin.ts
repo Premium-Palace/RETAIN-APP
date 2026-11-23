@@ -37,6 +37,8 @@ export type AuditRow = {
   action: string;
   target_id: string;
   note: string;
+  old_value?: string;
+  new_value?: string;
   created_at: string;
   actor_email?: string;
   target_email?: string;
@@ -467,7 +469,7 @@ export async function promoteManager(
 
 async function listAudit(sql: Sql): Promise<AuditRow[]> {
   return sql.all<AuditRow>(
-    `SELECT l.id, l.actor_id, l.action, l.target_id, l.note, l.created_at,
+    `SELECT l.id, l.actor_id, l.action, l.target_id, l.note, l.old_value, l.new_value, l.created_at,
         actor.email AS actor_email, target.email AS target_email
      FROM admin_audit l
      LEFT JOIN agents actor ON actor.id = l.actor_id
@@ -476,10 +478,10 @@ async function listAudit(sql: Sql): Promise<AuditRow[]> {
   );
 }
 
-async function writeAudit(sql: Sql, actorId: string, action: string, targetId: string, note: string, now: string) {
+async function writeAudit(sql: Sql, actorId: string, action: string, targetId: string, note: string, now: string, oldValue = "", newValue = "") {
   await sql.run(
-    "INSERT INTO admin_audit (id, actor_id, action, target_id, note, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-    [crypto.randomUUID(), actorId, action, targetId, note, now],
+    "INSERT INTO admin_audit (id, actor_id, action, target_id, note, old_value, new_value, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    [crypto.randomUUID(), actorId, action, targetId, note, oldValue, newValue, now],
   );
 }
 
@@ -492,6 +494,8 @@ function cleanNote(value: string | undefined): string {
 export type AccountDetail = AccountRecord & {
   phone: string;
   disabled: boolean;
+  emailNeedsReview: boolean;
+  planLabel: string;
   stripeCustomerId: string | null;
   stripeSubscriptionId: string | null;
   cancelAtPeriodEnd: boolean;
@@ -507,8 +511,9 @@ export async function getAccountDetail(
   billingMode: "preview" | "stripe",
 ): Promise<AccountDetail> {
   assertPlatformOwner(actorEmail, config);
-  const row = await sql.get<AccountRow & { phone: string; stripe_customer_id: string | null; stripe_subscription_id: string | null; cancel_at_period_end: number }>(
+  const row = await sql.get<AccountRow & { phone: string; stripe_customer_id: string | null; stripe_subscription_id: string | null; cancel_at_period_end: number; email_needs_review: number; plan_label: string }>(
     `SELECT a.id, a.name, a.email, a.phone, a.created_at, a.subscription_status, a.trial_ends_at, a.disabled,
+        a.email_needs_review, a.plan_label,
         a.stripe_customer_id, a.stripe_subscription_id, a.cancel_at_period_end,
         s.signed_in_at AS last_sign_in_at,
         t.id AS team_id, t.name AS team_name, t.parent_team_id AS team_parent_id, m.role AS team_role,
@@ -528,6 +533,8 @@ export async function getAccountDetail(
     ...account,
     phone: row.phone,
     disabled: Boolean(row.disabled),
+    emailNeedsReview: Boolean(row.email_needs_review),
+    planLabel: row.plan_label || account.planLabel,
     stripeCustomerId: row.stripe_customer_id,
     stripeSubscriptionId: row.stripe_subscription_id,
     cancelAtPeriodEnd: Boolean(row.cancel_at_period_end),
@@ -552,8 +559,21 @@ export async function updateAccountProfile(
   const existing = await getAgentByEmail(sql, email);
   if (existing && existing.id !== accountId) throw new HttpError("That email is already in use.", 409);
   const current = await mustAccount(sql, accountId);
-  await sql.run("UPDATE agents SET name = ?, email = ?, phone = ?, updated_at = ? WHERE id = ?", [name, email, phone, now, accountId]);
-  await writeAudit(sql, actor.id, "update_profile", accountId, `${current.email} to ${email}`, now);
+  const emailChanged = current.email.toLowerCase() !== email;
+  await sql.run(
+    "UPDATE agents SET name = ?, email = ?, phone = ?, email_needs_review = ?, updated_at = ? WHERE id = ?",
+    [name, email, phone, emailChanged ? 1 : current.email_needs_review, now, accountId],
+  );
+  await writeAudit(
+    sql,
+    actor.id,
+    "update_profile",
+    accountId,
+    emailChanged ? "Email changed and flagged for review" : "Profile updated",
+    now,
+    JSON.stringify({ name: current.name, email: current.email, phone: current.phone }),
+    JSON.stringify({ name, email, phone }),
+  );
 }
 
 export async function setAccountRole(
@@ -686,6 +706,22 @@ export async function consumePasswordReset(sql: Sql, token: string, password: st
   await sql.run("UPDATE password_resets SET used_at = ? WHERE id = ?", [now, row.id]);
 }
 
+export async function setAccountPlan(
+  sql: Sql,
+  actor: { id: string; email: string },
+  accountId: string,
+  planLabel: string,
+  now: string,
+  config: OwnerConfig,
+) {
+  assertPlatformOwner(actor.email, config);
+  const current = await mustAccount(sql, accountId);
+  const next = planLabel.trim().slice(0, 80);
+  if (!next) throw new HttpError("Choose a plan label.", 400);
+  await sql.run("UPDATE agents SET plan_label = ?, updated_at = ? WHERE id = ?", [next, now, accountId]);
+  await writeAudit(sql, actor.id, "change_plan", accountId, "Plan label updated. No card data is stored.", now, current.plan_label, next);
+}
+
 export async function markSubscriptionCancelFlag(sql: Sql, accountId: string, cancel: boolean, now: string) {
   await sql.run("UPDATE agents SET cancel_at_period_end = ?, updated_at = ? WHERE id = ?", [cancel ? 1 : 0, now, accountId]);
 }
@@ -708,8 +744,8 @@ export async function requireStripeSubscription(
 }
 
 async function mustAccount(sql: Sql, accountId: string) {
-  const row = await sql.get<{ id: string; email: string; disabled: number; stripe_subscription_id: string | null }>(
-    "SELECT id, email, disabled, stripe_subscription_id FROM agents WHERE id = ?",
+  const row = await sql.get<{ id: string; name: string; email: string; phone: string; disabled: number; email_needs_review: number; plan_label: string; stripe_subscription_id: string | null }>(
+    "SELECT id, name, email, phone, disabled, email_needs_review, plan_label, stripe_subscription_id FROM agents WHERE id = ?",
     [accountId],
   );
   if (!row) throw new HttpError("That account was not found.", 404);

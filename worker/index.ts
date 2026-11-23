@@ -66,10 +66,12 @@ import { cleanMapping, cleanStatusMap, commitCarrierImport, listImportPresets, p
 import { acceptOwnerInvite, createOwnerInvite, getOwnerInvite, listOwnerInvites, previewOwnerInvite, revokeOwnerInvite } from "../src/server/owner-invites";
 import { timeframeRange, type Timeframe } from "../src/domain/pipeline";
 import { agencyPolicies, agencySummary, endOfDay, listRecruits, saveRecruit } from "../src/server/agency";
-import { myPipeline } from "../src/server/my-pipeline";
+import { myPipeline, platformDesk } from "../src/server/my-pipeline";
+import { readSettings, saveSettings } from "../src/server/settings";
+import { changeOwnPassword, updateOwnProfile } from "../src/server/self-account";
 import { addCatalogProduct, addExpense, attention, listCatalog, listDeals, markIssuePaid, setGoal, submitDeal, tracker, updateDeal, upsertKpi, ensureCatalog } from "../src/server/desk";
 import { addContact, addTask, crmBoard, leaderboard, licenseTable, listDirectory as listCarrierDirectory, listWorksheets, saveWorksheet, toggleTask, updateDirectory, updateLicenseRow } from "../src/server/workspace";
-import { AGENCY_SQL, ASSISTANT_SQL, CARRIERS_SQL, COMP_SQL, DOCUMENTS_SQL, MIGRATION_SQL, OWNER_INVITES_SQL, PIPELINE_SQL, SIGN_IN_SQL, TEAMS_SQL, WORKSPACE_SQL } from "../src/server/schema";
+import { AGENCY_SQL, ASSISTANT_SQL, CARRIERS_SQL, COMP_SQL, DOCUMENTS_SQL, MIGRATION_SQL, OWNER_INVITES_SQL, PIPELINE_SQL, PLATFORM_SQL, SIGN_IN_SQL, TEAMS_SQL, WORKSPACE_SQL } from "../src/server/schema";
 import {
   adminOverview,
   assertPlatformOwner,
@@ -87,6 +89,7 @@ import {
   recordForcedSignOut,
   requireStripeSubscription,
   setAccountDisabled,
+  setAccountPlan,
   setAccountRole,
   setAccountTrial,
   updateAccountProfile,
@@ -1259,6 +1262,76 @@ authed.patch("/admin/accounts/:accountId", async (c) => {
   return c.json(await getAccountDetail(c.get("sql"), c.get("agent").email, config, id, new Date().toISOString(), config.billingMode));
 });
 
+authed.post("/admin/accounts/:accountId/plan", async (c) => {
+  const config = readConfig(c.env, c.req.url);
+  const body = await readJson(c);
+  const id = c.req.param("accountId");
+  await setAccountPlan(c.get("sql"), c.get("agent"), id, String(body.planLabel ?? ""), new Date().toISOString(), config);
+  return c.json(await getAccountDetail(c.get("sql"), c.get("agent").email, config, id, new Date().toISOString(), config.billingMode));
+});
+
+authed.post("/admin/accounts/:accountId/stripe-portal", async (c) => {
+  const config = readConfig(c.env, c.req.url);
+  assertPlatformOwner(c.get("agent").email, config);
+  if (config.billingMode !== "stripe") {
+    return c.json({ mode: "preview", message: "Preview mode does not store or show card numbers. Open Stripe when billing is live." });
+  }
+  return c.json({ mode: "stripe", message: "Open this customer in the Stripe dashboard. Card changes stay in Stripe." });
+});
+
+authed.get("/admin/pipeline", async (c) => {
+  const config = readConfig(c.env, c.req.url);
+  assertPlatformOwner(c.get("agent").email, config);
+  const url = new URL(c.req.url);
+  return c.json(await platformDesk(c.get("sql"), {
+    timeframe: (url.searchParams.get("timeframe") || "mtd") as Timeframe,
+    today: new Date().toISOString().slice(0, 10),
+    from: url.searchParams.get("from") ?? "",
+    to: url.searchParams.get("to") ?? "",
+    teamId: url.searchParams.get("teamId") ?? "",
+    agentId: url.searchParams.get("agentId") ?? "",
+  }));
+});
+
+authed.get("/admin/configuration", async (c) => {
+  const config = readConfig(c.env, c.req.url);
+  assertPlatformOwner(c.get("agent").email, config);
+  return c.json({ settings: await readSettings(c.get("sql")), billingMode: config.billingMode, priceLabel: publicConfig(config).priceLabel });
+});
+
+authed.put("/admin/configuration", async (c) => {
+  const config = readConfig(c.env, c.req.url);
+  assertPlatformOwner(c.get("agent").email, config);
+  const body = await readJson(c);
+  return c.json({ settings: await saveSettings(c.get("sql"), body.settings ?? body, new Date().toISOString()) });
+});
+
+authed.patch("/account", async (c) => {
+  const body = await readJson(c);
+  const actor = c.get("agent");
+  await updateOwnProfile(c.get("sql"), actor.id, {
+    name: String(body.name ?? ""),
+    email: String(body.email ?? ""),
+    phone: String(body.phone ?? ""),
+  }, new Date().toISOString());
+  const saved = await getAgent(c.get("sql"), actor.id);
+  return c.json({ agent: saved ? await presentAgent(c, saved) : null });
+});
+
+authed.post("/account/password", async (c) => {
+  const body = await readJson(c);
+  await changeOwnPassword(c.get("sql"), c.get("agent").id, String(body.currentPassword ?? ""), String(body.nextPassword ?? ""), new Date().toISOString());
+  return c.json({ ok: true });
+});
+
+authed.post("/account/billing-portal", async (c) => {
+  const config = readConfig(c.env, c.req.url);
+  if (config.billingMode !== "stripe") {
+    return c.json({ mode: "preview", message: "Preview mode does not store cards. The Stripe Customer Portal opens when billing is live." });
+  }
+  return c.json({ mode: "stripe", message: "Stripe Customer Portal is ready for a test customer. Card numbers stay in Stripe." });
+});
+
 authed.post("/admin/accounts/:accountId/role", async (c) => {
   const config = readConfig(c.env, c.req.url);
   const body = await readJson(c);
@@ -1579,6 +1652,18 @@ async function ensureSchema(env: Env) {
       if (!names.has(name)) await env.DB.prepare(`ALTER TABLE agent_carriers ADD COLUMN ${name} TEXT NOT NULL DEFAULT ''`).run();
     }
     await runSql(env, WORKSPACE_SQL.split(";").filter((statement) => !/^\s*ALTER\s/i.test(statement.trim())).join(";"));
+  }
+  const platform = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'platform_settings'").first();
+  if (!platform) {
+    const agentColumns = await env.DB.prepare("PRAGMA table_info(agents)").all<{ name: string }>();
+    const agentNames = new Set((agentColumns.results ?? []).map((column) => column.name));
+    if (!agentNames.has("email_needs_review")) await env.DB.prepare("ALTER TABLE agents ADD COLUMN email_needs_review INTEGER NOT NULL DEFAULT 0").run();
+    if (!agentNames.has("plan_label")) await env.DB.prepare("ALTER TABLE agents ADD COLUMN plan_label TEXT NOT NULL DEFAULT ''").run();
+    const auditColumns = await env.DB.prepare("PRAGMA table_info(admin_audit)").all<{ name: string }>();
+    const auditNames = new Set((auditColumns.results ?? []).map((column) => column.name));
+    if (!auditNames.has("old_value")) await env.DB.prepare("ALTER TABLE admin_audit ADD COLUMN old_value TEXT NOT NULL DEFAULT ''").run();
+    if (!auditNames.has("new_value")) await env.DB.prepare("ALTER TABLE admin_audit ADD COLUMN new_value TEXT NOT NULL DEFAULT ''").run();
+    await runSql(env, PLATFORM_SQL.split(";").filter((statement) => !/^\s*ALTER\s/i.test(statement.trim())).join(";"));
   }
   const directory = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'carrier_directory'").first();
   if (!directory) {

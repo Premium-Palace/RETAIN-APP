@@ -2,6 +2,8 @@ import { Navigate, Route, Routes } from "react-router";
 import { Shell } from "./components/Shell";
 import { AlertsPage } from "./pages/AlertsPage";
 import { AdminInvitesPage } from "./pages/admin/InvitesPage";
+import { AdminConfigPage } from "./pages/admin/ConfigPage";
+import { AdminPlatformPage } from "./pages/admin/PlatformPage";
 import { AccountDetailPage, AdminAccessPage, AdminAccountsPage, AdminAuditPage, AdminManagersPage, AdminOverviewPage, AdminSubscriptionsPage } from "./pages/admin/pages";
 import { LoginPage, SignupPage, TeamSignInPage } from "./pages/AuthPages";
 import { BrandingPage } from "./pages/BrandingPage";
@@ -20,6 +22,7 @@ import { PipelinePage } from "./pages/PipelinePage";
 import { CrmPage, LeaderboardPage, LicensingPage, WorksheetPage } from "./pages/WorkspacePages";
 import { RetentionPage, TrackerRoute } from "./pages/PortalPages";
 import { SettingsPage } from "./pages/SettingsPage";
+import { AccountPage } from "./pages/AccountPage";
 
 export function App() {
   return (
@@ -50,6 +53,9 @@ export function App() {
         <Route path="/alerts" element={<AlertsPage />} />
         <Route path="/billing" element={<BillingPage />} />
         <Route path="/settings" element={<SettingsPage />} />
+        <Route path="/account" element={<AccountPage />} />
+        <Route path="/admin/pipeline" element={<AdminPlatformPage />} />
+        <Route path="/admin/configuration" element={<AdminConfigPage />} />
         <Route path="/branding" element={<BrandingPage />} />
         <Route path="/admin" element={<Navigate to="/admin/overview" replace />} />
         <Route path="/admin/overview" element={<AdminOverviewPage />} />

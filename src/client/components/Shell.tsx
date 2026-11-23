@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate } from "react-router";
 import {
   Award,
@@ -48,6 +48,9 @@ const areas: { match: string; label: string; subtitle: string }[] = [
   { match: "/admin/access", label: "Free access", subtitle: "Free access" },
   { match: "/admin/managers", label: "Managers", subtitle: "Managers" },
   { match: "/admin/audit", label: "Audit log", subtitle: "Audit log" },
+  { match: "/admin/pipeline", label: "Platform pipeline", subtitle: "Platform pipeline" },
+  { match: "/admin/configuration", label: "Configuration", subtitle: "Configuration" },
+  { match: "/account", label: "My Account", subtitle: "My Account" },
   { match: "/admin", label: "Admin", subtitle: "Admin" },
   { match: "/branding", label: "Branding", subtitle: "Branding" },
   { match: "/billing", label: "Billing", subtitle: "Billing" },
@@ -80,7 +83,7 @@ export function Shell() {
 
   if (loading) return <FullPage label="Opening..." />;
   if (!agent) return <Navigate to="/login" replace />;
-  const open = location.pathname === "/billing" || location.pathname === "/settings" || (onAdmin && agent.platformOwner);
+  const open = location.pathname === "/billing" || location.pathname === "/settings" || location.pathname === "/account" || (onAdmin && agent.platformOwner);
   if (!agent.access && !open) return <Navigate to="/billing" replace />;
   if (onAdmin && !agent.platformOwner) return <Navigate to="/tracker" replace />;
 
@@ -103,6 +106,8 @@ export function Shell() {
     ...(agent.platformOwner
       ? [
           { to: "/admin/overview", label: "Admin", icon: BookOpen },
+          { to: "/admin/pipeline", label: "Pipeline", icon: GitBranch },
+          { to: "/admin/configuration", label: "Configuration", icon: Settings },
           { to: "/admin/invites", label: "Invites", icon: Mail },
           { to: "/admin/accounts", label: "Account controls", icon: UserCog },
           { to: "/admin/subscriptions", label: "Subscriptions", icon: CreditCard },
@@ -163,10 +168,10 @@ export function Shell() {
               <button key={item} type="button" onClick={() => setTheme(item)} className={cn("rounded-md px-2 py-1 text-xs capitalize", theme === item ? "bg-teal text-[color:var(--color-on-accent,#0a0a0a)]" : "text-[#b5b5b5]")}>{collapsed ? item.slice(0, 1) : item}</button>
             ))}
           </div>
-          <div className={cn("rounded-lg bg-white/5 px-3 py-2 text-xs", collapsed && "px-1 text-center")}>
+          <Link to="/account" className={cn("block rounded-lg bg-white/5 px-3 py-2 text-xs hover:bg-white/10", collapsed && "px-1 text-center")} title="My Account">
             <p className="font-medium">{collapsed ? agent.name.slice(0, 1) : agent.name}</p>
-            {collapsed ? null : <p className="text-[#8ea4ae]">{role}</p>}
-          </div>
+            {collapsed ? null : <p className="text-[#8ea4ae]">{role} · My Account</p>}
+          </Link>
           <button type="button" className="flex w-full items-center gap-2 text-xs text-[#8ea4ae]" onClick={() => {
             const next = !collapsed;
             setCollapsed(next);
@@ -187,6 +192,7 @@ export function Shell() {
           {attention.lapsed ? <Link className="rounded-full bg-danger/15 px-2 py-1" to="/at-risk">{attention.lapsed} lapsed</Link> : null}
         </div>
         <main className="mx-auto w-full max-w-6xl px-4 py-6">
+          <BackControl />
           <Outlet context={{ openKpi: (day: string) => { setKpiDay(day); setKpiOpen(true); } }} />
         </main>
         <footer className="px-4 pb-6 text-center text-[11px] uppercase tracking-[0.18em] text-muted">{brand.agencyLabel} · Internal · Confidential</footer>
@@ -195,6 +201,36 @@ export function Shell() {
       <DealModal open={dealOpen} onOpenChange={setDealOpen} onSaved={() => window.location.reload()} />
       <KpiModal open={kpiOpen} onOpenChange={setKpiOpen} day={kpiDay} onSaved={() => window.location.reload()} />
     </div>
+  );
+}
+
+function BackControl() {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const stack = useRef<string[]>([]);
+  useEffect(() => {
+    const path = `${location.pathname}${location.search}`;
+    const last = stack.current.at(-1);
+    if (last === path) return;
+    if (stack.current.at(-2) === path) stack.current.pop();
+    else stack.current.push(path);
+  }, [location.pathname, location.search]);
+  if (location.pathname === "/" || location.pathname === "/tracker") return null;
+  function back() {
+    const previous = stack.current.length > 1 ? stack.current[stack.current.length - 2] : "";
+    if (previous) {
+      stack.current.pop();
+      navigate(previous);
+      return;
+    }
+    const parts = location.pathname.split("/").filter(Boolean);
+    parts.pop();
+    navigate(parts.length ? `/${parts.join("/")}` : "/tracker");
+  }
+  return (
+    <button type="button" aria-label="Back" className="mb-4 inline-flex items-center gap-1 text-sm text-teal" onClick={back}>
+      ← Back
+    </button>
   );
 }
 

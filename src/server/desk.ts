@@ -14,6 +14,7 @@ import {
 } from "../domain/pipeline";
 import { addDays, phoneDigits, todayIso } from "../domain/values";
 import { HttpError, getAgent } from "./repo";
+import { approvedUnpaidDays } from "./settings";
 import { getMembership } from "./teams";
 import type { Sql } from "./sql";
 
@@ -290,12 +291,12 @@ export async function addExpense(sql: Sql, agentId: string, input: { amount: num
 export async function attention(sql: Sql, agentId: string, today: string) {
   const agent = await agentSettings(sql, agentId);
   const deals = await sql.all<DealRow>("SELECT * FROM policies WHERE agent_id = ?", [agentId]);
-  const cutoff = addDays(today, -15);
+  const cutoff = addDays(today, -(await approvedUnpaidDays(sql)));
   const approvedUnpaid = deals.filter((row) => shownPipeline(row) === "Approved" && (row.approved_at || row.sold_date || "").slice(0, 10) <= cutoff).length;
   const atRisk = deals.filter((row) => isAtRisk(row.status, Boolean(row.potential_lapse))).length;
   const lapsed = deals.filter((row) => row.status === "Lapsed").length;
   const license = `${agent?.npn ?? ""} ${agent?.license_numbers ?? ""}`.trim();
-  return { missingLicense: !license, approvedUnpaid, atRisk, lapsed };
+  return { missingLicense: !license, approvedUnpaid, approvedUnpaidDays: await approvedUnpaidDays(sql), atRisk, lapsed };
 }
 
 export async function tracker(sql: Sql, agentId: string, input: { hero: "annual" | "mtd"; cardFrom: string | null; cardTo: string | null; today: string }) {
