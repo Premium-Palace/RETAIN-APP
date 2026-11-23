@@ -67,7 +67,8 @@ import { acceptOwnerInvite, createOwnerInvite, getOwnerInvite, listOwnerInvites,
 import { timeframeRange, type Timeframe } from "../src/domain/pipeline";
 import { agencyPolicies, agencySummary, endOfDay, listRecruits, saveRecruit } from "../src/server/agency";
 import { addCatalogProduct, addExpense, attention, listCatalog, listDeals, markIssuePaid, setGoal, submitDeal, tracker, updateDeal, upsertKpi, ensureCatalog } from "../src/server/desk";
-import { AGENCY_SQL, ASSISTANT_SQL, CARRIERS_SQL, COMP_SQL, DOCUMENTS_SQL, MIGRATION_SQL, OWNER_INVITES_SQL, PIPELINE_SQL, SIGN_IN_SQL, TEAMS_SQL } from "../src/server/schema";
+import { addContact, addTask, crmBoard, leaderboard, licenseTable, listDirectory as listCarrierDirectory, listWorksheets, saveWorksheet, toggleTask, updateDirectory, updateLicenseRow } from "../src/server/workspace";
+import { AGENCY_SQL, ASSISTANT_SQL, CARRIERS_SQL, COMP_SQL, DOCUMENTS_SQL, MIGRATION_SQL, OWNER_INVITES_SQL, PIPELINE_SQL, SIGN_IN_SQL, TEAMS_SQL, WORKSPACE_SQL } from "../src/server/schema";
 import {
   adminOverview,
   assertPlatformOwner,
@@ -331,6 +332,13 @@ const requireAccess: MiddlewareHandler<AppVars> = async (c, next) => {
   await next();
 };
 
+async function assertReferenceEditor(c: Context<AppVars>) {
+  const config = readConfig(c.env, c.req.url);
+  if (isPlatformOwner(c.get("agent").email, config)) return;
+  const member = await c.get("sql").get<{ role: string }>("SELECT role FROM team_members WHERE agent_id = ?", [c.get("agent").id]);
+  if (member?.role !== "manager") throw new HttpError("Only an owner or manager can edit this.", 403);
+}
+
 const requireOwner: MiddlewareHandler<AppVars> = async (c, next) => {
   try {
     assertPlatformOwner(c.get("agent").email, readConfig(c.env, c.req.url));
@@ -426,6 +434,14 @@ authed.use("/goal", requireAccess);
 authed.use("/tracker", requireAccess);
 authed.use("/attention", requireAccess);
 authed.use("/agency/*", requireAccess);
+authed.use("/crm", requireAccess);
+authed.use("/crm/*", requireAccess);
+authed.use("/leaderboard", requireAccess);
+authed.use("/licensing", requireAccess);
+authed.use("/licensing/*", requireAccess);
+authed.use("/directory", requireAccess);
+authed.use("/directory/*", requireAccess);
+authed.use("/worksheets", requireAccess);
 authed.use("/carriers", requireAccess);
 authed.use("/carriers/*", requireAccess);
 authed.use("/messages", requireAccess);
@@ -636,6 +652,59 @@ authed.post("/agency/recruits", async (c) => {
     examDate: String(body.examDate ?? ""),
   }, new Date().toISOString());
   return c.json({ id }, 201);
+});
+
+authed.get("/crm", async (c) => c.json(await crmBoard(c.get("sql"), c.get("agent").id)));
+authed.post("/crm/contacts", async (c) => {
+  const body = await readJson(c);
+  const id = await addContact(c.get("sql"), c.get("agent").id, { name: String(body.name ?? ""), phone: String(body.phone ?? ""), email: String(body.email ?? ""), state: String(body.state ?? ""), stage: String(body.stage ?? "") }, new Date().toISOString());
+  return c.json({ id }, 201);
+});
+authed.post("/crm/tasks", async (c) => {
+  const body = await readJson(c);
+  const id = await addTask(c.get("sql"), c.get("agent").id, { title: String(body.title ?? ""), clientName: String(body.clientName ?? ""), dueDate: String(body.dueDate ?? ""), kind: String(body.kind ?? "") }, new Date().toISOString());
+  return c.json({ id }, 201);
+});
+authed.post("/crm/tasks/:id/toggle", async (c) => {
+  await toggleTask(c.get("sql"), c.get("agent").id, c.req.param("id"), new Date().toISOString());
+  return c.json({ ok: true });
+});
+authed.get("/leaderboard", async (c) => {
+  const url = new URL(c.req.url);
+  return c.json({ rows: await leaderboard(c.get("sql"), c.get("agent").id, (url.searchParams.get("timeframe") || "mtd") as Timeframe, new Date().toISOString().slice(0, 10)) });
+});
+authed.get("/licensing", async (c) => c.json({ rows: await licenseTable(c.get("sql")) }));
+authed.patch("/licensing/:id", async (c) => {
+  await assertReferenceEditor(c);
+  const body = await readJson(c);
+  await updateLicenseRow(c.get("sql"), c.req.param("id"), {
+    prelicensing: String(body.prelicensing ?? ""),
+    exam: String(body.exam ?? ""),
+    applicationFee: String(body.applicationFee ?? ""),
+    renewal: String(body.renewal ?? ""),
+    link: String(body.link ?? ""),
+    verifyNote: String(body.verifyNote ?? "Please verify"),
+  }, new Date().toISOString());
+  return c.json({ ok: true });
+});
+authed.get("/directory", async (c) => c.json({ rows: await listCarrierDirectory(c.get("sql")) }));
+authed.patch("/directory/:id", async (c) => {
+  await assertReferenceEditor(c);
+  const body = await readJson(c);
+  await updateDirectory(c.get("sql"), c.req.param("id"), {
+    phones: String(body.phones ?? ""),
+    hours: String(body.hours ?? ""),
+    emails: String(body.emails ?? ""),
+    lines: String(body.lines ?? ""),
+    verifyNote: String(body.verifyNote ?? "Please verify"),
+  }, new Date().toISOString());
+  return c.json({ ok: true });
+});
+authed.get("/worksheets", async (c) => c.json({ worksheets: await listWorksheets(c.get("sql"), c.get("agent").id) }));
+authed.post("/worksheets", async (c) => {
+  const body = await readJson(c);
+  const id = await saveWorksheet(c.get("sql"), c.get("agent").id, { id: body.id ? String(body.id) : undefined, clientName: String(body.clientName ?? ""), body: JSON.stringify(body.form ?? {}) }, new Date().toISOString());
+  return c.json({ id });
 });
 
 authed.get("/attention", async (c) => {
@@ -1481,6 +1550,27 @@ async function ensureSchema(env: Env) {
   }
   const recruits = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'recruits'").first();
   if (!recruits) await runSql(env, AGENCY_SQL);
+  const worksheets = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'worksheets'").first();
+  if (!worksheets) {
+    const columns = await env.DB.prepare("PRAGMA table_info(agent_carriers)").all<{ name: string }>();
+    const names = new Set((columns.results ?? []).map((column) => column.name));
+    for (const name of ["service_phone", "service_hours", "service_email", "service_lines"]) {
+      if (!names.has(name)) await env.DB.prepare(`ALTER TABLE agent_carriers ADD COLUMN ${name} TEXT NOT NULL DEFAULT ''`).run();
+    }
+    await runSql(env, WORKSPACE_SQL.split(";").filter((statement) => !/^\s*ALTER\s/i.test(statement.trim())).join(";"));
+  }
+  const directory = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'carrier_directory'").first();
+  if (!directory) {
+    await runSql(env, WORKSPACE_SQL.split(";").filter((statement) => statement.includes("carrier_directory")).join(";"));
+  }
+  const licenseColumns = await env.DB.prepare("PRAGMA table_info(license_rows)").all<{ name: string }>();
+  const licenseNames = new Set((licenseColumns.results ?? []).map((column) => column.name));
+  if (licenseNames.size && !licenseNames.has("application_fee")) {
+    await env.DB.prepare("ALTER TABLE license_rows ADD COLUMN application_fee TEXT NOT NULL DEFAULT ''").run();
+    await env.DB.prepare("ALTER TABLE license_rows ADD COLUMN source_url TEXT NOT NULL DEFAULT ''").run();
+    await env.DB.prepare("ALTER TABLE license_rows ADD COLUMN last_verified TEXT").run();
+    await env.DB.prepare("ALTER TABLE license_rows ADD COLUMN verify_note TEXT NOT NULL DEFAULT 'Please verify'").run();
+  }
   const controls = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'agent_sessions'").first();
   if (!controls) {
     const columns = await env.DB.prepare("PRAGMA table_info(agents)").all<{ name: string }>();

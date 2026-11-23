@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useAuth } from "../auth";
 import { Link } from "react-router";
 import { Notice } from "../components/Shell";
 import { Button } from "../components/ui/button";
@@ -62,7 +63,7 @@ export function CarriersPage() {
       <header>
         <h1 className="font-display text-4xl">My carriers</h1>
         <p className="mt-2 max-w-2xl text-sm text-muted">
-          Carriers you are appointed with. Counts come from your book only. Portal addresses are marked verify.
+          Carriers you are appointed with. Counts come from your book only. Portal addresses are marked verify. Agent-services lines, not policyholder customer service. Phone numbers stay blank until you add a verified one.
         </p>
       </header>
       {error ? <Notice>{error}</Notice> : null}
@@ -112,8 +113,67 @@ export function CarriersPage() {
           </article>
         ))}
       </div>
+      <Directory />
     </div>
   );
+}
+
+type DirectoryRow = { id: string; name: string; phones: string; hours: string; emails: string; lines: string; last_verified: string | null; verify_note: string };
+
+function Directory() {
+  const { agent } = useAuth();
+  const canEdit = Boolean(agent?.platformOwner || agent?.teamRole === "manager");
+  const [rows, setRows] = useState<DirectoryRow[]>([]);
+  const [editing, setEditing] = useState<DirectoryRow | null>(null);
+  async function load() {
+    const result = await api<{ rows: DirectoryRow[] }>("/api/directory");
+    setRows(result.rows);
+  }
+  useEffect(() => { void load(); }, []);
+  return (
+    <section className="space-y-3">
+      <h2 className="font-display text-3xl">Carrier directory</h2>
+      <p className="text-sm text-muted">Agent-services lines, not policyholder customer service. Please verify before you call. Last verified is the date this row was saved.</p>
+      <div className="overflow-x-auto rounded-2xl border border-line">
+        <table className="min-w-[800px] w-full text-left text-sm">
+          <thead className="text-xs uppercase text-muted"><tr>{["Carrier", "Phone", "Hours", "Email", ""].map((label) => <th key={label} className="px-2 py-2">{label}</th>)}</tr></thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr key={row.id} className="border-t border-line align-top">
+                <td className="px-2 py-2">{row.name}{row.lines ? <div className="text-xs text-muted">{row.lines}</div> : null}<div className="text-xs text-copper">{row.verify_note}{row.last_verified ? ` · last verified ${row.last_verified}` : ""}</div></td>
+                <td className="px-2 py-2">{contactLinks(row.phones, "tel")}</td>
+                <td className="px-2 py-2">{row.hours || "verify"}</td>
+                <td className="px-2 py-2">{contactLinks(row.emails, "mailto")}</td>
+                <td>{canEdit ? <button type="button" className="text-teal" onClick={() => setEditing(row)}>Edit</button> : null}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {editing ? (
+        <form className="grid gap-2 rounded-2xl border border-line bg-card p-4" onSubmit={(event) => {
+          event.preventDefault();
+          void api(`/api/directory/${editing.id}`, { method: "PATCH", body: JSON.stringify({ phones: editing.phones, hours: editing.hours, emails: editing.emails, lines: editing.lines, verifyNote: editing.verify_note }) }).then(() => { setEditing(null); return load(); });
+        }}>
+          <p className="font-medium">Edit {editing.name}</p>
+          <Input aria-label="Phones" value={editing.phones} onChange={(event) => setEditing({ ...editing, phones: event.target.value })} />
+          <Input aria-label="Hours" value={editing.hours} onChange={(event) => setEditing({ ...editing, hours: event.target.value })} />
+          <Input aria-label="Emails" value={editing.emails} onChange={(event) => setEditing({ ...editing, emails: event.target.value })} />
+          <Input aria-label="Lines" value={editing.lines} onChange={(event) => setEditing({ ...editing, lines: event.target.value })} />
+          <Button type="submit">Save directory row</Button>
+        </form>
+      ) : null}
+    </section>
+  );
+}
+
+function contactLinks(value: string, kind: "tel" | "mailto") {
+  if (!value.trim()) return <span className="text-muted">verify</span>;
+  return value.split(";").map((part) => {
+    const label = part.trim();
+    const target = kind === "tel" ? label.replace(/[^\d+]/g, "") : label.replace(/^.*:\s*/, "");
+    return <a key={label} className="mr-2 block text-teal" href={`${kind}:${target}`}>{label}</a>;
+  });
 }
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {

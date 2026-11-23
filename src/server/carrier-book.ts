@@ -21,13 +21,17 @@ export async function listAgentCarriers(sql: Sql, agentId: string, now: string) 
     appointment_status: string;
     portal_url: string;
     notes: string;
+    service_phone: string;
+    service_hours: string;
+    service_email: string;
+    service_lines: string;
     last_import_at: string | null;
     policies: number;
     active: number;
     at_risk: number;
     pending: number;
   }>(
-    `SELECT c.id, c.name, c.writing_number, c.appointment_status, c.portal_url, c.notes, c.last_import_at,
+    `SELECT c.id, c.name, c.writing_number, c.appointment_status, c.portal_url, c.notes, c.service_phone, c.service_hours, c.service_email, c.service_lines, c.last_import_at,
         COUNT(p.id) AS policies,
         COALESCE(SUM(CASE WHEN p.status = 'Active' THEN 1 ELSE 0 END), 0) AS active,
         COALESCE(SUM(CASE WHEN p.status IN ('Initial premium failed', 'Lapsed') OR (p.status = 'Active' AND p.potential_lapse = 1) THEN 1 ELSE 0 END), 0) AS at_risk,
@@ -46,6 +50,10 @@ export async function listAgentCarriers(sql: Sql, agentId: string, now: string) 
     appointmentStatus: row.appointment_status,
     portalUrl: row.portal_url,
     notes: row.notes,
+    servicePhone: row.service_phone,
+    serviceHours: row.service_hours,
+    serviceEmail: row.service_email,
+    serviceLines: row.service_lines,
     lastImportAt: row.last_import_at,
     policies: Number(row.policies) || 0,
     active: Number(row.active) || 0,

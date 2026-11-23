@@ -172,4 +172,5 @@ Do not commit carrier exports. They contain client personal data. Map them in th
 - `migrations/0009_owner_invites.sql` adds a parent team link and owner invite links. Apply it before the next deploy. Joining through `/join/<token>` places the person in the owner's downline.
 - `migrations/0010_pipeline.sql` adds the sales pipeline, daily KPIs, expenses, CRM tasks, and the carrier product catalog. Apply it before the next deploy.
 - `migrations/0011_agency.sql` adds recruiting records for Agency HQ. Apply it before the next deploy.
+- `migrations/0012_workspace.sql` adds CRM contacts, the licensing table, confidential worksheets, and carrier agent-service fields. Apply it before the next deploy. Worksheets are stored per agent and are not written to the audit log.
 - `public/_headers` sets Content-Type on static files when an upload did not store one.

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { ACCOUNT_CONTROL_SQL, AGENCY_SQL, ASSISTANT_SQL, CARRIERS_SQL, COMP_SQL, DOCUMENTS_SQL, MIGRATION_SQL, OWNER_INVITES_SQL, PIPELINE_SQL, SIGN_IN_SQL, TEAMS_SQL } from "../src/server/schema";
+import { ACCOUNT_CONTROL_SQL, AGENCY_SQL, ASSISTANT_SQL, CARRIERS_SQL, COMP_SQL, DOCUMENTS_SQL, MIGRATION_SQL, OWNER_INVITES_SQL, PIPELINE_SQL, SIGN_IN_SQL, TEAMS_SQL, WORKSPACE_SQL } from "../src/server/schema";
 
 describe("schema", () => {
   it("keeps the Wrangler migration file identical to the runtime schema", () => {
@@ -56,5 +56,10 @@ describe("schema", () => {
   it("keeps the agency migration identical to the runtime schema", () => {
     const file = readFileSync(new URL("../migrations/0011_agency.sql", import.meta.url), "utf8").trim();
     expect(file).toBe(AGENCY_SQL);
+  });
+
+  it("keeps the workspace migration identical to the runtime schema", () => {
+    const file = readFileSync(new URL("../migrations/0012_workspace.sql", import.meta.url), "utf8").trim();
+    expect(file).toBe(WORKSPACE_SQL);
   });
 });

@@ -16,7 +16,8 @@ import { JoinPage } from "./pages/JoinPage";
 import { MessagesPage } from "./pages/MessagesPage";
 import { ResetPasswordPage } from "./pages/ResetPasswordPage";
 import { AgencyPage } from "./pages/AgencyPage";
-import { RetentionPage, SoonPage, TrackerRoute } from "./pages/PortalPages";
+import { CrmPage, LeaderboardPage, LicensingPage, WorksheetPage } from "./pages/WorkspacePages";
+import { RetentionPage, TrackerRoute } from "./pages/PortalPages";
 import { SettingsPage } from "./pages/SettingsPage";
 
 export function App() {
@@ -32,11 +33,11 @@ export function App() {
         <Route path="/tracker" element={<TrackerRoute />} />
         <Route path="/book" element={<BookDeskPage />} />
         <Route path="/hq" element={<AgencyPage />} />
-        <Route path="/crm" element={<SoonPage title="CRM" text="Tasks, the pipeline, and clients are next. Follow-ups still live in Retention." />} />
-        <Route path="/leaderboard" element={<SoonPage title="Leaderboard" text="The org leaderboard is next." />} />
+        <Route path="/crm" element={<CrmPage />} />
+        <Route path="/leaderboard" element={<LeaderboardPage />} />
         <Route path="/retention" element={<RetentionPage />} />
-        <Route path="/licensing" element={<SoonPage title="Licensing Center" text="State license tables are next. Add your license numbers when that page opens." />} />
-        <Route path="/worksheet" element={<SoonPage title="Client Worksheet" text="The confidential client worksheet is next." />} />
+        <Route path="/licensing" element={<LicensingPage />} />
+        <Route path="/worksheet" element={<WorksheetPage />} />
         <Route path="/at-risk" element={<BookPage view="at-risk" />} />
         <Route path="/pending" element={<BookPage view="pending" />} />
         <Route path="/follow-ups" element={<FollowUpsPage />} />
