@@ -203,3 +203,10 @@ CREATE TABLE admin_audit (
 
 CREATE INDEX idx_admin_audit_created ON admin_audit(created_at);
 `.trim();
+
+export const SIGN_IN_SQL = `
+CREATE TABLE agent_sign_ins (
+  agent_id TEXT PRIMARY KEY,
+  signed_in_at TEXT NOT NULL
+);
+`.trim();

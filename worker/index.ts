@@ -47,14 +47,19 @@ import {
   type PolicyInput,
 } from "../src/server/repo";
 import { seedBookForAgent, seedDemo } from "../src/server/seed";
-import { ASSISTANT_SQL, COMP_SQL, MIGRATION_SQL, TEAMS_SQL } from "../src/server/schema";
+import { ASSISTANT_SQL, COMP_SQL, MIGRATION_SQL, SIGN_IN_SQL, TEAMS_SQL } from "../src/server/schema";
 import {
+  adminOverview,
   assertPlatformOwner,
   compInput,
   getComp,
   grantComp,
   isPlatformOwner,
+  listAccounts,
+  listAuditLog,
   listDirectory,
+  listManagers,
+  listSubscriptions,
   promoteManager,
   revokeComp,
 } from "../src/server/admin";
@@ -639,6 +644,38 @@ authed.get("/admin/users", async (c) => {
   return c.json(await listDirectory(c.get("sql"), c.get("agent").email, config, new Date().toISOString()));
 });
 
+authed.get("/admin/overview", async (c) => {
+  const config = readConfig(c.env, c.req.url);
+  return c.json(await adminOverview(c.get("sql"), c.get("agent").email, config, new Date().toISOString(), config.billingMode));
+});
+
+authed.get("/admin/accounts", async (c) => {
+  const config = readConfig(c.env, c.req.url);
+  const url = new URL(c.req.url);
+  return c.json(
+    await listAccounts(c.get("sql"), c.get("agent").email, config, new Date().toISOString(), config.billingMode, {
+      q: url.searchParams.get("q") ?? "",
+      status: url.searchParams.get("status") ?? "all",
+    }),
+  );
+});
+
+authed.get("/admin/subscriptions", async (c) => {
+  const config = readConfig(c.env, c.req.url);
+  return c.json(await listSubscriptions(c.get("sql"), c.get("agent").email, config, new Date().toISOString(), config.billingMode));
+});
+
+authed.get("/admin/managers", async (c) => {
+  const config = readConfig(c.env, c.req.url);
+  return c.json(await listManagers(c.get("sql"), c.get("agent").email, config, new Date().toISOString(), config.billingMode));
+});
+
+authed.get("/admin/audit", async (c) => {
+  const config = readConfig(c.env, c.req.url);
+  const action = new URL(c.req.url).searchParams.get("action") ?? "all";
+  return c.json(await listAuditLog(c.get("sql"), c.get("agent").email, config, action));
+});
+
 authed.post("/admin/comp", async (c) => {
   const body = await readJson(c);
   const config = readConfig(c.env, c.req.url);
@@ -824,6 +861,8 @@ async function ensureSchema(env: Env) {
   if (!teams) await runSql(env, TEAMS_SQL);
   const comp = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'comp_access'").first();
   if (!comp) await runSql(env, COMP_SQL);
+  const signIns = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'agent_sign_ins'").first();
+  if (!signIns) await runSql(env, SIGN_IN_SQL);
 }
 
 async function runSql(env: Env, script: string) {
@@ -881,6 +920,11 @@ async function currentAgent(c: { env: Env; req: { header: (name: string) => stri
 async function startSession(c: { env: Env; req: { url: string }; header: (name: string, value: string) => void }, agentId: string) {
   const token = [...crypto.getRandomValues(new Uint8Array(32))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
   await c.env.SESSIONS.put(`sess:${token}`, agentId, { expirationTtl: 60 * 60 * 24 * 30 });
+  await fromD1(c.env.DB).run(
+    `INSERT INTO agent_sign_ins (agent_id, signed_in_at) VALUES (?, ?)
+     ON CONFLICT(agent_id) DO UPDATE SET signed_in_at = excluded.signed_in_at`,
+    [agentId, new Date().toISOString()],
+  );
   c.header("Set-Cookie", sessionCookie(token, 60 * 60 * 24 * 30, isSecure(c.req.url)));
 }
 

@@ -1,4 +1,4 @@
-import { compIsActive, hasProductAccess, type CompAccess } from "../domain/billing";
+import { compIsActive, hasProductAccess, planKind, type CompAccess, type PlanKind } from "../domain/billing";
 import { HttpError } from "./repo";
 import { DEMO_AGENT_EMAIL } from "./seed";
 import { getMembership } from "./teams";
@@ -127,6 +127,238 @@ export async function listDirectory(sql: Sql, actorEmail: string, config: OwnerC
   });
   const audit = await listAudit(sql);
   return { users, audit };
+}
+
+type AccountRow = {
+  id: string;
+  name: string;
+  email: string;
+  created_at: string;
+  subscription_status: string;
+  trial_ends_at: string | null;
+  last_sign_in_at: string | null;
+  team_id: string | null;
+  team_name: string | null;
+  team_role: string | null;
+  note: string | null;
+  expires_at: string | null;
+  revoked_at: string | null;
+};
+
+export type AccountRecord = {
+  id: string;
+  name: string;
+  email: string;
+  teamId: string | null;
+  teamName: string | null;
+  teamRole: string | null;
+  standing: "comped" | "trial" | "paying" | "preview" | "locked";
+  plan: PlanKind;
+  planLabel: string;
+  subscriptionStatus: string;
+  stripeStatus: string | null;
+  renewalOrExpiry: string | null;
+  signedUpAt: string;
+  lastSignInAt: string | null;
+  access: boolean;
+  comp: { active: boolean; note: string; expiresAt: string | null } | null;
+};
+
+const PLAN_LABEL: Record<PlanKind, string> = {
+  standard: "$20/mo standard",
+  complimentary: "Complimentary",
+  trial: "Trial",
+  preview: "Preview",
+  none: "None",
+};
+
+export async function adminOverview(
+  sql: Sql,
+  actorEmail: string,
+  config: OwnerConfig,
+  now: string,
+  billingMode: "preview" | "stripe",
+) {
+  assertPlatformOwner(actorEmail, config);
+  const accounts = await loadAccounts(sql, now, billingMode);
+  const managers = accounts.filter((account) => account.teamRole === "manager").length;
+  return {
+    accounts: accounts.length,
+    active: accounts.filter((account) => account.access).length,
+    paying: accounts.filter((account) => account.standing === "paying").length,
+    comped: accounts.filter((account) => account.standing === "comped").length,
+    trial: accounts.filter((account) => account.standing === "trial").length,
+    preview: accounts.filter((account) => account.standing === "preview").length,
+    locked: accounts.filter((account) => account.standing === "locked").length,
+    managers,
+    billingMode,
+  };
+}
+
+export async function listAccounts(
+  sql: Sql,
+  actorEmail: string,
+  config: OwnerConfig,
+  now: string,
+  billingMode: "preview" | "stripe",
+  query: { q?: string; status?: string },
+) {
+  assertPlatformOwner(actorEmail, config);
+  const needle = (query.q ?? "").trim().toLowerCase();
+  const status = query.status ?? "all";
+  const accounts = (await loadAccounts(sql, now, billingMode)).filter((account) => {
+    const haystack = `${account.name} ${account.email} ${account.teamName ?? ""}`.toLowerCase();
+    if (needle && !haystack.includes(needle)) return false;
+    if (status === "all" || !status) return true;
+    if (status === "active") return account.access;
+    if (status === "locked") return account.standing === "locked";
+    if (status === "paying") return account.standing === "paying";
+    if (status === "comped") return account.standing === "comped";
+    if (status === "trial") return account.standing === "trial";
+    if (status === "preview") return account.standing === "preview";
+    return true;
+  });
+  return { accounts, billingMode };
+}
+
+export async function listSubscriptions(
+  sql: Sql,
+  actorEmail: string,
+  config: OwnerConfig,
+  now: string,
+  billingMode: "preview" | "stripe",
+) {
+  assertPlatformOwner(actorEmail, config);
+  const accounts = await loadAccounts(sql, now, billingMode);
+  return {
+    billingMode,
+    subscriptions: accounts.map((account) => ({
+      id: account.id,
+      name: account.name,
+      email: account.email,
+      plan: account.plan,
+      planLabel: account.planLabel,
+      status: account.subscriptionStatus,
+      stripeStatus: account.stripeStatus,
+      renewalOrExpiry: account.renewalOrExpiry,
+      access: account.access,
+    })),
+  };
+}
+
+export async function listManagers(sql: Sql, actorEmail: string, config: OwnerConfig, now: string, billingMode: "preview" | "stripe") {
+  assertPlatformOwner(actorEmail, config);
+  const accounts = await loadAccounts(sql, now, billingMode);
+  const counts = await sql.all<{ agent_id: string; policies: number; at_risk: number; pending: number }>(
+    `SELECT agent_id,
+        COUNT(*) AS policies,
+        COALESCE(SUM(CASE WHEN status IN ('Initial premium failed', 'Lapsed') OR (status = 'Active' AND potential_lapse = 1) THEN 1 ELSE 0 END), 0) AS at_risk,
+        COALESCE(SUM(CASE WHEN status = 'Pending issuance' THEN 1 ELSE 0 END), 0) AS pending
+     FROM policies
+     GROUP BY agent_id`,
+  );
+  const byAgent = new Map(counts.map((row) => [row.agent_id, row]));
+  const managers = accounts
+    .filter((account) => account.teamRole === "manager")
+    .map((manager) => ({
+      id: manager.id,
+      name: manager.name,
+      email: manager.email,
+      teamId: manager.teamId,
+      teamName: manager.teamName,
+      planLabel: manager.planLabel,
+      standing: manager.standing,
+      downline: accounts
+        .filter((account) => account.teamId === manager.teamId && account.teamRole === "agent")
+        .map((agent) => {
+          const tally = byAgent.get(agent.id);
+          return {
+            id: agent.id,
+            name: agent.name,
+            email: agent.email,
+            standing: agent.standing,
+            planLabel: agent.planLabel,
+            policies: tally?.policies ?? 0,
+            atRisk: tally?.at_risk ?? 0,
+            pending: tally?.pending ?? 0,
+          };
+        }),
+    }));
+  return { managers };
+}
+
+export async function listAuditLog(sql: Sql, actorEmail: string, config: OwnerConfig, action?: string) {
+  assertPlatformOwner(actorEmail, config);
+  const rows = await listAudit(sql);
+  const filtered = action && action !== "all" ? rows.filter((row) => row.action === action) : rows;
+  return { audit: filtered };
+}
+
+async function loadAccounts(sql: Sql, now: string, billingMode: "preview" | "stripe"): Promise<AccountRecord[]> {
+  const rows = await sql.all<AccountRow>(
+    `SELECT a.id, a.name, a.email, a.created_at, a.subscription_status, a.trial_ends_at,
+        s.signed_in_at AS last_sign_in_at,
+        t.id AS team_id, t.name AS team_name, m.role AS team_role,
+        c.note, c.expires_at, c.revoked_at
+     FROM agents a
+     LEFT JOIN agent_sign_ins s ON s.agent_id = a.id
+     LEFT JOIN team_members m ON m.agent_id = a.id
+     LEFT JOIN teams t ON t.id = m.team_id
+     LEFT JOIN comp_access c ON c.agent_id = a.id
+     ORDER BY a.created_at DESC`,
+  );
+  return rows.map((row) => toAccount(row, now, billingMode));
+}
+
+function toAccount(row: AccountRow, now: string, billingMode: "preview" | "stripe"): AccountRecord {
+  const hasCompRow = !(row.note == null && row.expires_at == null && row.revoked_at == null);
+  const comp = hasCompRow ? { expiresAt: row.expires_at, revokedAt: row.revoked_at } : null;
+  const plan = planKind({
+    subscriptionStatus: row.subscription_status,
+    trialEndsAt: row.trial_ends_at,
+    now,
+    comp,
+    billingMode,
+  });
+  const access = hasProductAccess({
+    subscriptionStatus: row.subscription_status,
+    trialEndsAt: row.trial_ends_at,
+    now,
+    comp,
+  });
+  const standing = standingFor(plan);
+  const renewalOrExpiry =
+    plan === "complimentary"
+      ? row.expires_at
+      : plan === "trial"
+        ? row.trial_ends_at
+        : null;
+  return {
+    id: row.id,
+    name: row.name,
+    email: row.email,
+    teamId: row.team_id,
+    teamName: row.team_name,
+    teamRole: row.team_role,
+    standing,
+    plan,
+    planLabel: PLAN_LABEL[plan],
+    subscriptionStatus: row.subscription_status,
+    stripeStatus: billingMode === "stripe" ? row.subscription_status : null,
+    renewalOrExpiry,
+    signedUpAt: row.created_at,
+    lastSignInAt: row.last_sign_in_at,
+    access,
+    comp: hasCompRow ? { active: compIsActive(comp, now), note: row.note ?? "", expiresAt: row.expires_at } : null,
+  };
+}
+
+function standingFor(plan: PlanKind): AccountRecord["standing"] {
+  if (plan === "complimentary") return "comped";
+  if (plan === "trial") return "trial";
+  if (plan === "standard") return "paying";
+  if (plan === "preview") return "preview";
+  return "locked";
 }
 
 export async function grantComp(

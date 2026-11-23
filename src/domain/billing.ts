@@ -32,6 +32,16 @@ export function hasProductAccess(input: AccessInput): boolean {
   return false;
 }
 
+export type PlanKind = "standard" | "complimentary" | "trial" | "preview" | "none";
+
+export function planKind(input: AccessInput & { billingMode: "preview" | "stripe" }): PlanKind {
+  if (compIsActive(input.comp, input.now)) return "complimentary";
+  if (input.subscriptionStatus === "trialing" && input.trialEndsAt && input.trialEndsAt > input.now) return "trial";
+  if (input.subscriptionStatus === "active" && input.billingMode === "stripe") return "standard";
+  if (input.subscriptionStatus === "active") return "preview";
+  return "none";
+}
+
 export function accessReason(input: AccessInput): "active" | "trial" | "comp" | "subscription_required" {
   if (compIsActive(input.comp, input.now)) return "comp";
   if (input.subscriptionStatus === "active") return "active";

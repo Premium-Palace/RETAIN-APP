@@ -1,7 +1,7 @@
 import { Navigate, Route, Routes } from "react-router";
 import { Shell } from "./components/Shell";
-import { AdminPage } from "./pages/AdminPage";
 import { AlertsPage } from "./pages/AlertsPage";
+import { AdminAccessPage, AdminAccountsPage, AdminAuditPage, AdminManagersPage, AdminOverviewPage, AdminSubscriptionsPage } from "./pages/admin/pages";
 import { LoginPage, SignupPage, TeamSignInPage } from "./pages/AuthPages";
 import { BrandingPage } from "./pages/BrandingPage";
 import { BillingPage } from "./pages/BillingPage";
@@ -30,7 +30,13 @@ export function App() {
         <Route path="/billing" element={<BillingPage />} />
         <Route path="/settings" element={<SettingsPage />} />
         <Route path="/branding" element={<BrandingPage />} />
-        <Route path="/admin" element={<AdminPage />} />
+        <Route path="/admin" element={<Navigate to="/admin/overview" replace />} />
+        <Route path="/admin/overview" element={<AdminOverviewPage />} />
+        <Route path="/admin/accounts" element={<AdminAccountsPage />} />
+        <Route path="/admin/subscriptions" element={<AdminSubscriptionsPage />} />
+        <Route path="/admin/access" element={<AdminAccessPage />} />
+        <Route path="/admin/managers" element={<AdminManagersPage />} />
+        <Route path="/admin/audit" element={<AdminAuditPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

@@ -1,7 +1,9 @@
+import { useEffect, useState } from "react";
 import { NavLink, Navigate, Outlet, useLocation, useNavigate } from "react-router";
 import {
   AlertTriangle,
   Bell,
+  ChevronDown,
   CreditCard,
   Hourglass,
   Inbox,
@@ -32,17 +34,31 @@ const links = [
   { to: "/alerts", label: "Alerts", icon: Bell },
 ];
 
+const adminLinks = [
+  { to: "/admin/overview", label: "Overview" },
+  { to: "/admin/accounts", label: "Accounts" },
+  { to: "/admin/subscriptions", label: "Subscriptions" },
+  { to: "/admin/access", label: "Free access" },
+  { to: "/admin/managers", label: "Managers" },
+  { to: "/admin/audit", label: "Audit log" },
+];
+
 export function Shell() {
   const { agent, loading } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
   const brand = agent?.brand ?? defaultBrand();
+  const onAdmin = location.pathname.startsWith("/admin");
+  const [adminOpen, setAdminOpen] = useState(onAdmin);
   useDocumentBrand(agent ? brand : null);
+  useEffect(() => {
+    if (onAdmin) setAdminOpen(true);
+  }, [onAdmin]);
   if (loading) return <FullPage label="Opening..." />;
   if (!agent) return <Navigate to="/login" replace />;
-  const open = location.pathname === "/billing" || location.pathname === "/settings" || (location.pathname === "/admin" && agent.platformOwner);
+  const open = location.pathname === "/billing" || location.pathname === "/settings" || (onAdmin && agent.platformOwner);
   if (!agent.access && !open) return <Navigate to="/billing" replace />;
-  if (location.pathname === "/admin" && !agent.platformOwner) return <Navigate to="/" replace />;
+  if (onAdmin && !agent.platformOwner) return <Navigate to="/" replace />;
 
   async function logout() {
     await api("/api/auth/logout", { method: "POST" });
@@ -50,11 +66,7 @@ export function Shell() {
     window.location.reload();
   }
 
-  const nav = [
-    ...links,
-    ...(agent.teamRole === "manager" ? [{ to: "/branding", label: "Branding", icon: Palette }] : []),
-    ...(agent.platformOwner ? [{ to: "/admin", label: "Admin", icon: Shield }] : []),
-  ];
+  const nav = [...links, ...(agent.teamRole === "manager" ? [{ to: "/branding", label: "Branding", icon: Palette }] : [])];
 
   return (
     <div className="min-h-screen md:grid md:grid-cols-[240px_1fr]" style={brandStyle(brand)}>
@@ -64,6 +76,9 @@ export function Shell() {
           {nav.map((link) => (
             <SideLink key={link.to} {...link} />
           ))}
+          {agent.platformOwner ? (
+            <OwnerNav open={adminOpen} onToggle={() => setAdminOpen((value) => !value)} />
+          ) : null}
         </nav>
         <div className="space-y-1 border-t border-white/10 p-3">
           <SideLink to="/billing" label="Billing" icon={CreditCard} />
@@ -83,7 +98,7 @@ export function Shell() {
               Sign out
             </button>
           </div>
-          <nav className="flex gap-1 overflow-x-auto px-3 pb-3">
+          <nav className="flex gap-1 overflow-x-auto px-3 pb-2">
             {[...nav, { to: "/billing", label: "Billing", icon: CreditCard }, { to: "/settings", label: "Settings", icon: Settings }].map(
               (link) => (
                 <NavLink
@@ -102,6 +117,39 @@ export function Shell() {
               ),
             )}
           </nav>
+          {agent.platformOwner ? (
+            <div className="border-t border-line px-3 py-2">
+              <button
+                type="button"
+                className="flex w-full items-center justify-between rounded-full border border-line bg-card px-3 py-1.5 text-sm"
+                aria-expanded={adminOpen}
+                onClick={() => setAdminOpen((value) => !value)}
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Shield className="h-4 w-4" /> Admin
+                </span>
+                <ChevronDown className={cn("h-4 w-4 transition", adminOpen ? "rotate-180" : "")} />
+              </button>
+              {adminOpen ? (
+                <div className="mt-2 flex flex-wrap gap-1">
+                  {adminLinks.map((link) => (
+                    <NavLink
+                      key={link.to}
+                      to={link.to}
+                      className={({ isActive }) =>
+                        cn(
+                          "rounded-full px-3 py-1.5 text-sm",
+                          isActive ? "bg-ink text-paper" : "bg-paper text-ink border border-line",
+                        )
+                      }
+                    >
+                      {link.label}
+                    </NavLink>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
         </header>
         <main className="mx-auto w-full max-w-6xl px-4 py-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:px-6">
           <Outlet />
@@ -138,6 +186,39 @@ function PoweredBy({ brand }: { brand: ReturnType<typeof defaultBrand> }) {
     <div className="px-3 pb-2 text-[11px] text-paper/55">
       {brand.supportEmail || brand.supportPhone ? <p>{[brand.supportEmail, brand.supportPhone].filter(Boolean).join(" · ")}</p> : null}
       {brand.poweredBy ? <p>Powered by Retain</p> : null}
+    </div>
+  );
+}
+
+function OwnerNav({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+  return (
+    <div className="mt-4 border-t border-white/15 pt-3">
+      <p className="px-3 text-[11px] uppercase tracking-[0.16em] text-paper/45">Owner</p>
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={open}
+        className="mt-1 flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm text-paper/80 hover:bg-white/5"
+      >
+        <Shield className="h-4 w-4" />
+        Admin
+        <ChevronDown className={cn("ml-auto h-4 w-4 transition", open ? "rotate-180" : "")} />
+      </button>
+      {open ? (
+        <div className="mt-1 flex flex-col gap-0.5 pl-4">
+          {adminLinks.map((link) => (
+            <NavLink
+              key={link.to}
+              to={link.to}
+              className={({ isActive }) =>
+                cn("rounded-lg px-3 py-1.5 text-sm", isActive ? "bg-white/10 text-white" : "text-paper/70 hover:bg-white/5")
+              }
+            >
+              {link.label}
+            </NavLink>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }
