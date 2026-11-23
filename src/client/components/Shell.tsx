@@ -5,13 +5,21 @@ import {
   BookOpen,
   Building2,
   ClipboardList,
+  CreditCard,
   FileSpreadsheet,
+  KeyRound,
   LayoutDashboard,
   Library,
+  Mail,
+  Palette,
   PanelLeft,
+  ScrollText,
+  Settings,
   Shield,
   Trophy,
+  UserCog,
   Users,
+  type LucideIcon,
 } from "lucide-react";
 import { defaultBrand } from "../../domain/brand";
 import { useAuth } from "../auth";
@@ -32,8 +40,19 @@ const areas: { match: string; label: string; subtitle: string }[] = [
   { match: "/carriers", label: "Carriers", subtitle: "Carriers" },
   { match: "/licensing", label: "Licensing Center", subtitle: "Licensing Center" },
   { match: "/worksheet", label: "Client Worksheet", subtitle: "Client Worksheet" },
+  { match: "/admin/invites", label: "Invites", subtitle: "Invites" },
+  { match: "/admin/accounts", label: "Account controls", subtitle: "Account controls" },
+  { match: "/admin/subscriptions", label: "Subscriptions", subtitle: "Subscriptions" },
+  { match: "/admin/access", label: "Free access", subtitle: "Free access" },
+  { match: "/admin/managers", label: "Managers", subtitle: "Managers" },
+  { match: "/admin/audit", label: "Audit log", subtitle: "Audit log" },
   { match: "/admin", label: "Admin", subtitle: "Admin" },
+  { match: "/branding", label: "Branding", subtitle: "Branding" },
+  { match: "/billing", label: "Billing", subtitle: "Billing" },
+  { match: "/settings", label: "Account", subtitle: "Account" },
 ];
+
+type NavItem = { to: string; label: string; icon: LucideIcon };
 
 export function Shell() {
   const { agent, loading } = useAuth();
@@ -63,19 +82,39 @@ export function Shell() {
   if (!agent.access && !open) return <Navigate to="/billing" replace />;
   if (onAdmin && !agent.platformOwner) return <Navigate to="/tracker" replace />;
 
-  const area = areas.find((item) => location.pathname === item.match || location.pathname.startsWith(`${item.match}/`)) ?? { subtitle: "Tracker" };
+  const area = [...areas].sort((a, b) => b.match.length - a.match.length).find((item) => location.pathname === item.match || location.pathname.startsWith(`${item.match}/`)) ?? { subtitle: "Tracker" };
   const role = agent.platformOwner ? "Owner" : agent.teamRole === "manager" ? "Manager" : "Agent";
-  const nav = [
-    ...(agent.teamRole === "manager" || agent.platformOwner ? [{ to: "/hq", label: "Agency HQ", icon: LayoutDashboard }] : []),
+  const canManage = agent.teamRole === "manager" || agent.platformOwner;
+  const nav: NavItem[] = [
+    ...(canManage ? [{ to: "/hq", label: "Agency HQ", icon: LayoutDashboard }] : []),
     { to: "/tracker", label: "Tracker", icon: ClipboardList },
     { to: "/book", label: "Book of Business", icon: Library },
     { to: "/crm", label: "CRM", icon: Users },
     { to: "/leaderboard", label: "Leaderboard", icon: Trophy },
-    { to: "/retention", label: "Retention", icon: Shield },
     { to: "/carriers", label: "Carriers", icon: Building2 },
     { to: "/licensing", label: "Licensing Center", icon: Award },
     { to: "/worksheet", label: "Client Worksheet", icon: FileSpreadsheet },
-    ...(agent.platformOwner ? [{ to: "/admin/overview", label: "Admin", icon: BookOpen }] : []),
+    { to: "/retention", label: "Retention", icon: Shield },
+  ];
+  const ownerNav: NavItem[] = [
+    ...(agent.platformOwner
+      ? [
+          { to: "/admin/overview", label: "Admin", icon: BookOpen },
+          { to: "/admin/invites", label: "Invites", icon: Mail },
+          { to: "/admin/accounts", label: "Account controls", icon: UserCog },
+          { to: "/admin/subscriptions", label: "Subscriptions", icon: CreditCard },
+          { to: "/admin/access", label: "Free access", icon: KeyRound },
+          { to: "/admin/managers", label: "Managers", icon: Users },
+          { to: "/admin/audit", label: "Audit log", icon: ScrollText },
+        ]
+      : []),
+    ...(canManage
+      ? [
+          { to: "/branding", label: "Branding", icon: Palette },
+          { to: "/billing", label: "Billing", icon: CreditCard },
+          { to: "/settings", label: "Account", icon: Settings },
+        ]
+      : []),
   ];
 
   async function logout() {
@@ -86,7 +125,7 @@ export function Shell() {
 
   return (
     <div className={cn("min-h-screen md:grid", collapsed ? "md:grid-cols-[84px_1fr]" : "md:grid-cols-[260px_1fr]")} style={brandStyle(brand, theme as "light" | "dark" | "ocean")}>
-      <aside className="flex flex-col bg-[#0a0a0a] text-[#f5f5f5]">
+      <aside className="flex flex-col bg-[#0a0a0a] text-[#f5f5f5] md:sticky md:top-0 md:h-screen">
         <div className={cn("flex items-center gap-3 px-4 py-5", collapsed && "justify-center px-2")}>
           {brand.logoUrl ? <img src={brand.logoUrl} alt="" className="h-10 w-10 rounded-xl object-cover" /> : <span className="grid h-10 w-10 place-items-center rounded-xl bg-teal text-sm font-semibold text-[color:var(--color-on-accent,#0a0a0a)]">{brand.agencyLabel.slice(0, 1)}</span>}
           {collapsed ? null : (
@@ -100,18 +139,22 @@ export function Shell() {
           <Button type="button" onClick={() => setDealOpen(true)}>{collapsed ? "Deal" : "Submit Deal"}</Button>
           <Button type="button" variant="outline" onClick={() => { setKpiDay(""); setKpiOpen(true); }}>{collapsed ? "KPIs" : "Submit KPIs"}</Button>
         </div>
-        <nav className="mt-4 flex flex-1 flex-col gap-1 px-2">
-          {nav.map((link) => {
-            const Icon = link.icon;
-            return (
-              <NavLink key={link.to} to={link.to} title={link.label} className={({ isActive }) => cn("flex items-center gap-2 rounded-lg px-3 py-2 text-sm", isActive ? "bg-teal text-[color:var(--color-on-accent,#0a0a0a)]" : "text-[#d5d5d5] hover:bg-white/5", collapsed && "justify-center px-2")}>
-                <Icon className="h-4 w-4 shrink-0" />
-                {collapsed ? null : link.label}
-              </NavLink>
-            );
-          })}
+        <nav className="mt-4 flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-2">
+          {nav.map((link) => (
+            <SideLink key={link.to} link={link} collapsed={collapsed} />
+          ))}
         </nav>
-        <div className="space-y-2 border-t border-white/10 p-3">
+        {ownerNav.length ? (
+          <div className="shrink-0 border-t border-white/10 px-2 py-3">
+            {collapsed ? null : <p className="px-3 pb-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-teal">Owner</p>}
+            <nav className="flex flex-col gap-1">
+              {ownerNav.map((link) => (
+                <SideLink key={link.to} link={link} collapsed={collapsed} />
+              ))}
+            </nav>
+          </div>
+        ) : null}
+        <div className="shrink-0 space-y-2 border-t border-white/10 p-3">
           <div className={cn("flex gap-1", collapsed && "flex-col")}>
             {(["light", "dark", "ocean"] as const).map((item) => (
               <button key={item} type="button" onClick={() => setTheme(item)} className={cn("rounded-md px-2 py-1 text-xs capitalize", theme === item ? "bg-teal text-[color:var(--color-on-accent,#0a0a0a)]" : "text-[#b5b5b5]")}>{collapsed ? item.slice(0, 1) : item}</button>
@@ -149,6 +192,20 @@ export function Shell() {
       <DealModal open={dealOpen} onOpenChange={setDealOpen} onSaved={() => window.location.reload()} />
       <KpiModal open={kpiOpen} onOpenChange={setKpiOpen} day={kpiDay} onSaved={() => window.location.reload()} />
     </div>
+  );
+}
+
+function SideLink({ link, collapsed }: { link: NavItem; collapsed: boolean }) {
+  const Icon = link.icon;
+  return (
+    <NavLink
+      to={link.to}
+      title={link.label}
+      className={({ isActive }) => cn("flex items-center gap-2 rounded-lg px-3 py-2 text-sm", isActive ? "bg-teal text-[color:var(--color-on-accent,#0a0a0a)]" : "text-[#d5d5d5] hover:bg-white/5", collapsed && "justify-center px-2")}
+    >
+      <Icon className="h-4 w-4 shrink-0" />
+      {collapsed ? null : link.label}
+    </NavLink>
   );
 }
 
