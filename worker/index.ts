@@ -65,7 +65,7 @@ import { createAgentCarrier, deleteAgentCarrier, listAgentCarriers, updateAgentC
 import { cleanMapping, cleanStatusMap, commitCarrierImport, listImportPresets, previewCarrierImport, saveImportPreset } from "../src/server/imports";
 import { acceptOwnerInvite, createOwnerInvite, getOwnerInvite, listOwnerInvites, previewOwnerInvite, revokeOwnerInvite } from "../src/server/owner-invites";
 import { timeframeRange, type Timeframe } from "../src/domain/pipeline";
-import { agencyPolicies, agencySummary, endOfDay, listRecruits, saveRecruit } from "../src/server/agency";
+import { agencyPolicies, agencySummary, endOfDay, listRecruits, pipelineDesk, saveOwnRecruit, saveRecruit } from "../src/server/agency";
 import { addCatalogProduct, addExpense, attention, listCatalog, listDeals, markIssuePaid, setGoal, submitDeal, tracker, updateDeal, upsertKpi, ensureCatalog } from "../src/server/desk";
 import { addContact, addTask, crmBoard, leaderboard, licenseTable, listDirectory as listCarrierDirectory, listWorksheets, saveWorksheet, toggleTask, updateDirectory, updateLicenseRow } from "../src/server/workspace";
 import { AGENCY_SQL, ASSISTANT_SQL, CARRIERS_SQL, COMP_SQL, DOCUMENTS_SQL, MIGRATION_SQL, OWNER_INVITES_SQL, PIPELINE_SQL, SIGN_IN_SQL, TEAMS_SQL, WORKSPACE_SQL } from "../src/server/schema";
@@ -107,6 +107,7 @@ import {
   publicBrandForSlug,
   removeMember,
   setTeamLogo,
+  getMembership,
   teamOverview,
   updateTeamBrand,
 } from "../src/server/teams";
@@ -434,6 +435,8 @@ authed.use("/goal", requireAccess);
 authed.use("/tracker", requireAccess);
 authed.use("/attention", requireAccess);
 authed.use("/agency/*", requireAccess);
+authed.use("/pipeline", requireAccess);
+authed.use("/pipeline/*", requireAccess);
 authed.use("/crm", requireAccess);
 authed.use("/crm/*", requireAccess);
 authed.use("/leaderboard", requireAccess);
@@ -635,6 +638,29 @@ authed.get("/agency/policies", async (c) => {
       today: new Date().toISOString().slice(0, 10),
     }),
   });
+});
+
+authed.get("/pipeline", async (c) => {
+  const config = readConfig(c.env, c.req.url);
+  const agent = c.get("agent");
+  const member = await getMembership(c.get("sql"), agent.id);
+  const fullTree = member?.role === "manager" || isPlatformOwner(agent.email, config);
+  return c.json(await pipelineDesk(c.get("sql"), agent.id, fullTree));
+});
+
+authed.post("/pipeline/recruits", async (c) => {
+  const body = await readJson(c);
+  const id = await saveOwnRecruit(c.get("sql"), c.get("agent").id, {
+    name: String(body.name ?? ""),
+    email: String(body.email ?? ""),
+    phone: String(body.phone ?? ""),
+    city: String(body.city ?? ""),
+    state: String(body.state ?? ""),
+    stage: String(body.stage ?? "Outreach"),
+    compLevel: Number(body.compLevel ?? 0),
+    examDate: String(body.examDate ?? ""),
+  }, new Date().toISOString());
+  return c.json({ id }, 201);
 });
 
 authed.get("/agency/recruits", async (c) => c.json({ recruits: await listRecruits(c.get("sql"), c.get("agent").id) }));

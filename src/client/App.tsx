@@ -16,6 +16,7 @@ import { JoinPage } from "./pages/JoinPage";
 import { MessagesPage } from "./pages/MessagesPage";
 import { ResetPasswordPage } from "./pages/ResetPasswordPage";
 import { AgencyPage } from "./pages/AgencyPage";
+import { PipelinePage } from "./pages/PipelinePage";
 import { CrmPage, LeaderboardPage, LicensingPage, WorksheetPage } from "./pages/WorkspacePages";
 import { RetentionPage, TrackerRoute } from "./pages/PortalPages";
 import { SettingsPage } from "./pages/SettingsPage";
@@ -32,6 +33,7 @@ export function App() {
         <Route path="/" element={<TrackerRoute />} />
         <Route path="/tracker" element={<TrackerRoute />} />
         <Route path="/book" element={<BookDeskPage />} />
+        <Route path="/pipeline" element={<PipelinePage />} />
         <Route path="/hq" element={<AgencyPage />} />
         <Route path="/crm" element={<CrmPage />} />
         <Route path="/leaderboard" element={<LeaderboardPage />} />
