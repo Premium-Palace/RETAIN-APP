@@ -53,6 +53,7 @@ export type PolicyRow = {
   paid_to_date: string | null;
   grace_end: string | null;
   potential_lapse: number;
+  past_due_flag?: string;
   sms_consent: number;
   sms_consent_at: string | null;
   sms_opted_out: number;
@@ -230,7 +231,7 @@ export async function listPolicies(
        AND (
          ? = 'book'
          OR (? = 'at-risk' AND (status IN ('Initial premium failed', 'Lapsed') OR (status = 'Active' AND potential_lapse = 1)))
-         OR (? = 'pending' AND status = 'Pending issuance')
+         OR (? = 'pending' AND status IN ('Pending', 'Pending issuance'))
        )
      ORDER BY ${sort} ${dir}, client_name ASC`,
     [agentId, search, like, like, like, like, like, like, like, status, status, view, view, view],
@@ -327,6 +328,7 @@ export async function applyImport(
   for (const row of rows) {
     if (mode === "create") {
       await insertPolicy(sql, agentId, importedToNormalized(row), now, false);
+      await applyImportExtras(sql, agentId, row);
       count += 1;
       continue;
     }
@@ -335,7 +337,10 @@ export async function applyImport(
         client_name = ?, phone = ?, phone_digits = ?, product = ?, face_amount = ?, monthly_premium = ?,
         draft_day = ?, effective_date = ?, status = ?, notes = ?, lapse_reason = ?, date_flagged = ?,
         paid_to_date = ?, grace_end = ?, updated_at = ?,
-        potential_lapse = CASE WHEN ? = 'Active' THEN potential_lapse ELSE 0 END
+        potential_lapse = CASE
+          WHEN ? = 1 THEN CASE WHEN ? = 'Active' THEN ? ELSE 0 END
+          ELSE CASE WHEN ? = 'Active' THEN potential_lapse ELSE 0 END
+        END
        WHERE agent_id = ? AND dedupe_key = ?`,
       [
         row.clientName,
@@ -353,15 +358,39 @@ export async function applyImport(
         nullable(row.paidToDate),
         nullable(row.graceEnd),
         now,
+        row.potentialLapse === undefined ? 0 : 1,
+        row.status,
+        row.potentialLapse ? 1 : 0,
         row.status,
         agentId,
         row.dedupeKey,
       ],
     );
     void result;
+    await applyImportExtras(sql, agentId, row);
     count += 1;
   }
   return count;
+}
+
+async function applyImportExtras(sql: Sql, agentId: string, row: ImportedPolicy) {
+  if (row.pastDueFlag === undefined && !row.priorCarrier && !row.priorPolicyNumber) return;
+  await sql.run(
+    `UPDATE policies SET
+       past_due_flag = COALESCE(?, past_due_flag),
+       prior_carrier = CASE WHEN ? != '' THEN ? ELSE prior_carrier END,
+       prior_policy_number = CASE WHEN ? != '' THEN ? ELSE prior_policy_number END
+     WHERE agent_id = ? AND dedupe_key = ?`,
+    [
+      row.pastDueFlag ?? null,
+      row.priorCarrier ?? "",
+      row.priorCarrier ?? "",
+      row.priorPolicyNumber ?? "",
+      row.priorPolicyNumber ?? "",
+      agentId,
+      row.dedupeKey,
+    ],
+  );
 }
 
 function importedToNormalized(row: ImportedPolicy): NormalizedPolicy {
@@ -383,7 +412,7 @@ function importedToNormalized(row: ImportedPolicy): NormalizedPolicy {
     dateFlagged: row.dateFlagged,
     paidToDate: row.paidToDate,
     graceEnd: row.graceEnd,
-    potentialLapse: 0,
+    potentialLapse: row.status === "Active" && row.potentialLapse ? 1 : 0,
     dedupeKey: row.dedupeKey,
   };
 }
@@ -586,6 +615,7 @@ export function toPolicyJson(row: PolicyRow) {
     paidToDate: row.paid_to_date,
     graceEnd: row.grace_end,
     potentialLapse: Boolean(row.potential_lapse),
+    pastDueFlag: row.past_due_flag ?? "",
     smsConsent: Boolean(row.sms_consent),
     smsConsentAt: row.sms_consent_at,
     smsOptedOut: Boolean(row.sms_opted_out),

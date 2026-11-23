@@ -66,7 +66,8 @@ export function PolicyTable({
               <td className="whitespace-nowrap px-3 py-3">{policy.writingAgent}</td>
               <td className="whitespace-nowrap px-3 py-3">
                 <Badge tone={policy.status}>{policy.status}</Badge>
-                {policy.potentialLapse ? <span className="ml-2 text-xs text-copper">Flagged</span> : null}
+                {policy.potentialLapse ? <span className="ml-2 text-xs text-copper">Potential lapse</span> : null}
+                {policy.pastDueFlag === "Slightly past due" && !policy.potentialLapse ? <span className="ml-2 text-xs text-copper">Slightly past due</span> : null}
               </td>
               <td className="max-w-xs px-3 py-3 text-muted">{policy.notes}</td>
               <td className="max-w-xs px-3 py-3">{policy.lapseReason}</td>

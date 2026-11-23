@@ -54,6 +54,7 @@ export type Policy = {
   paidToDate: string | null;
   graceEnd: string | null;
   potentialLapse: boolean;
+  pastDueFlag?: string;
   smsConsent: boolean;
   smsConsentAt: string | null;
   smsOptedOut: boolean;

@@ -48,9 +48,10 @@ To install the PWA, use the browser's install control after the production build
 - `ALLOW_FREE_TRIAL=true` starts a trial on sign-up. The trial length is `FREE_TRIAL_DAYS`. The book stays locked when the trial ends, the same as an inactive or past-due subscription. The flag does not bypass the lock by itself.
 - Book of business with search, status filter, sort, and add, edit, and delete.
 - At Risk shows Initial premium failed, Lapsed, and Active policies flagged as a potential lapse.
-- Pending issuance shows only Pending issuance.
+- Pending shows Pending and Pending issuance.
 - KPI cards: book persistency, lapse rate, count at risk, and saves (policies marked Reinstated).
-- CSV import with a column-mapping step. Rows match on carrier + policy # + writing agent inside that agent's book only. Unknown statuses have to be mapped. `public/demo-book.csv` is fictional practice data.
+- CSV and Excel import. An Aetna policySummary file is detected from its header row. Any other report, including TruStage, uses a column-mapping wizard that can be saved as a named preset for that agent. Rows match on carrier + policy # + writing agent inside that agent's book only. A re-import updates status and paid-to date and logs changes such as Active to Lapsed. Those lapse changes are included in the daily alert. `public/demo-book.csv`, `public/aetna-sample.csv`, and `public/custom-report.csv` are fictional practice files.
+- My Carriers lists the carriers an agent is appointed with, with policy counts and a portal link marked verify. A carrier with no import in over 7 days shows a stale badge. The daily cron also sends "Upload fresh carrier reports" once a week when email is configured.
 - Follow-up texts use the friendly and firm templates. Placeholders are `{FirstName}`, `{AgentName}`, `{Carrier}`, `{Phone}`, and `{GraceDate}`. Every draft ends with `Reply STOP to opt out.` If `LLM_API_KEY` is set, the draft comes from the configured provider and falls back to the template when the call fails. The agent edits the text, then clicks Approve and send on that message. There is no send-all.
 - Twilio sends only after that approval. Each agent can store their own Account SID, auth token, and from-number. Tokens are encrypted with `TOKEN_ENCRYPTION_KEY`. If an agent has not connected a number, Retain uses the platform `TWILIO_*` variables. If neither is set, sending stays off and drafts still work.
 - Inbound STOP, STOPALL, UNSUBSCRIBE, CANCEL, END, and QUIT opt that phone out for the agent who owns the number, clear consent, and block later sends. START or UNSTOP clears the opt-out and still requires consent to be recorded again. Every inbound and outbound message is logged.
@@ -167,4 +168,5 @@ Do not commit carrier exports. They contain client personal data. Map them in th
 - `migrations/0005_sign_ins.sql` records the last sign-in time. It is kept identical to `SIGN_IN_SQL`.
 - `migrations/0006_account_controls.sql` adds a disabled flag, session rows for force sign-out, and one-time password reset links. It is kept identical to `ACCOUNT_CONTROL_SQL`. Apply it before the next deploy.
 - `migrations/0007_documents.sql` stores policy packet metadata, prior coverage, secure links, and the document send log. PDF files up to 512KB are stored in D1. Larger PDFs, up to 15MB, go to the existing KV binding under a `doc:` key. If you add an R2 bucket, bind it as `FILES` and the worker will use that instead of KV. No R2 binding is configured yet.
+- `migrations/0008_carriers.sql` stores each agent's carriers, import presets, and import change log. Apply it on the remote D1 database before the next deploy. No new bindings or environment variables.
 - `public/_headers` sets Content-Type on static files when an upload did not store one.

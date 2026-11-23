@@ -1,7 +1,7 @@
 import { Hono, type Context, type MiddlewareHandler } from "hono";
-import { computeKpis, isStatus, type PolicyStatus } from "../src/domain/book";
+import { computeKpis } from "../src/domain/book";
 import { hasProductAccess, planStripeEvent, signInRefusal, verifyStripeSignature } from "../src/domain/billing";
-import { IMPORT_FIELDS, parseCsv, planImport, suggestMapping, type ColumnMapping, type ImportField } from "../src/domain/csv";
+import { parseCsv } from "../src/domain/csv";
 import { decideSend, draftKindForStatus, ensureOptOut, type DraftTone } from "../src/domain/messaging";
 import { firstName, formatDate, parseDate, phoneDigits } from "../src/domain/values";
 import { decryptSecret, encryptSecret } from "../src/server/crypto";
@@ -14,7 +14,7 @@ import {
   loadAssistant,
   startThread,
 } from "../src/server/assistant";
-import { runDailyAlerts } from "../src/server/job";
+import { runDailyAlerts, runReportReminders } from "../src/server/job";
 import { hashPassword, verifyPassword } from "../src/server/passwords";
 import {
   chatWithTools,
@@ -27,7 +27,6 @@ import {
   twilioSignature,
 } from "../src/server/providers";
 import {
-  applyImport,
   createPolicy,
   deletePolicy,
   getAgent,
@@ -37,7 +36,6 @@ import {
   HttpError,
   insertAgent,
   insertMessage,
-  listDedupeKeys,
   listMessages,
   listPolicies,
   recordInbound,
@@ -63,7 +61,9 @@ import {
   type FileStore,
 } from "../src/server/documents";
 import { seedBookForAgent, seedDemo } from "../src/server/seed";
-import { ASSISTANT_SQL, COMP_SQL, DOCUMENTS_SQL, MIGRATION_SQL, SIGN_IN_SQL, TEAMS_SQL } from "../src/server/schema";
+import { createAgentCarrier, deleteAgentCarrier, listAgentCarriers, updateAgentCarrier } from "../src/server/carrier-book";
+import { cleanMapping, cleanStatusMap, commitCarrierImport, listImportPresets, previewCarrierImport, saveImportPreset } from "../src/server/imports";
+import { ASSISTANT_SQL, CARRIERS_SQL, COMP_SQL, DOCUMENTS_SQL, MIGRATION_SQL, SIGN_IN_SQL, TEAMS_SQL } from "../src/server/schema";
 import {
   adminOverview,
   assertPlatformOwner,
@@ -374,6 +374,8 @@ authed.use("/policies", requireAccess);
 authed.use("/policies/*", requireAccess);
 authed.use("/kpis", requireAccess);
 authed.use("/import/*", requireAccess);
+authed.use("/carriers", requireAccess);
+authed.use("/carriers/*", requireAccess);
 authed.use("/messages", requireAccess);
 authed.use("/messages/*", requireAccess);
 authed.use("/alerts", requireAccess);
@@ -438,44 +440,68 @@ authed.delete("/policies/:id", async (c) => {
   return c.json({ ok: true });
 });
 
-authed.post("/import/preview", async (c) => {
-  const csv = await readCsv(c);
-  const parsed = parseCsv(csv);
-  const statuses = [...new Set(parsed.rows.map((row) => {
-    const mapping = suggestMapping(parsed.headers);
-    const column = mapping.status;
-    const index = column ? parsed.headers.indexOf(column) : -1;
-    return index >= 0 ? (row[index] ?? "").trim() : "";
-  }).filter(Boolean))];
-  return c.json({
-    headers: parsed.headers,
-    rowCount: parsed.rows.length,
-    mapping: suggestMapping(parsed.headers),
-    sample: parsed.rows.slice(0, 5),
-    statuses,
-    fields: IMPORT_FIELDS,
+authed.get("/import/presets", async (c) => {
+  return c.json({ presets: await listImportPresets(c.get("sql"), c.get("agent").id) });
+});
+
+authed.post("/import/presets", async (c) => {
+  const body = await readJson(c);
+  const table = tableFromBody(body);
+  const id = await saveImportPreset(c.get("sql"), c.get("agent").id, {
+    name: String(body.name ?? ""),
+    headers: table.headers,
+    mapping: cleanMapping(body.mapping, table.headers),
+    statusMap: cleanStatusMap(body.statusMap),
+    now: new Date().toISOString(),
   });
+  return c.json({ id }, 201);
+});
+
+authed.post("/import/preview", async (c) => {
+  const body = await readJson(c);
+  const table = tableFromBody(body);
+  const preview = await previewCarrierImport(c.get("sql"), c.get("agent").id, table, {
+    mapping: body.mapping ? cleanMapping(body.mapping, table.headers) : undefined,
+    statusMap: body.statusMap ? cleanStatusMap(body.statusMap) : undefined,
+    carrierName: String(body.carrierName ?? ""),
+    now: new Date().toISOString(),
+  });
+  return c.json(preview);
 });
 
 authed.post("/import/commit", async (c) => {
   const body = await readJson(c);
-  const csv = String(body.csv ?? "");
-  if (csv.length > 2_000_000) throw new HttpError("That file is too large. Split it and try again.", 400);
-  const parsed = parseCsv(csv);
-  const mapping = sanitizeMapping(body.mapping, parsed.headers);
-  const statusMap = sanitizeStatusMap(body.statusMap);
-  const agentId = c.get("agent").id;
-  const plan = planImport({
-    headers: parsed.headers,
-    rows: parsed.rows,
-    mapping,
-    statusMap,
-    existingKeys: await listDedupeKeys(c.get("sql"), agentId),
+  const table = tableFromBody(body);
+  const result = await commitCarrierImport(c.get("sql"), c.get("agent").id, table, {
+    mapping: body.mapping ? cleanMapping(body.mapping, table.headers) : undefined,
+    statusMap: body.statusMap ? cleanStatusMap(body.statusMap) : undefined,
+    carrierName: String(body.carrierName ?? ""),
+    carrierId: String(body.carrierId ?? ""),
+    presetName: String(body.presetName ?? ""),
+    now: new Date().toISOString(),
   });
-  const now = new Date().toISOString();
-  const created = await applyImport(c.get("sql"), agentId, plan.creates, "create", now);
-  const updated = await applyImport(c.get("sql"), agentId, plan.updates, "update", now);
-  return c.json({ created, updated, errors: plan.errors });
+  return c.json(result);
+});
+
+authed.get("/carriers", async (c) => {
+  return c.json({ carriers: await listAgentCarriers(c.get("sql"), c.get("agent").id, new Date().toISOString()) });
+});
+
+authed.post("/carriers", async (c) => {
+  const body = await readJson(c);
+  const id = await createAgentCarrier(c.get("sql"), c.get("agent").id, carrierInput(body), new Date().toISOString());
+  return c.json({ id }, 201);
+});
+
+authed.patch("/carriers/:id", async (c) => {
+  const body = await readJson(c);
+  await updateAgentCarrier(c.get("sql"), c.get("agent").id, c.req.param("id"), carrierInput(body), new Date().toISOString());
+  return c.json({ ok: true });
+});
+
+authed.delete("/carriers/:id", async (c) => {
+  await deleteAgentCarrier(c.get("sql"), c.get("agent").id, c.req.param("id"));
+  return c.json({ ok: true });
 });
 
 authed.get("/messages", async (c) => {
@@ -1132,6 +1158,7 @@ export default {
       (async () => {
         await boot(env);
         await deliverAlerts(env);
+        await deliverReportReminders(env);
       })(),
     );
   },
@@ -1154,6 +1181,13 @@ async function ensureSchema(env: Env) {
   if (!signIns) await runSql(env, SIGN_IN_SQL);
   const documents = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'client_documents'").first();
   if (!documents) await runSql(env, DOCUMENTS_SQL);
+  const carriers = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'agent_carriers'").first();
+  if (!carriers) {
+    const columns = await env.DB.prepare("PRAGMA table_info(policies)").all<{ name: string }>();
+    const names = new Set((columns.results ?? []).map((column) => column.name));
+    if (!names.has("past_due_flag")) await env.DB.prepare("ALTER TABLE policies ADD COLUMN past_due_flag TEXT NOT NULL DEFAULT ''").run();
+    await runSql(env, CARRIERS_SQL.replace("ALTER TABLE policies ADD COLUMN past_due_flag TEXT NOT NULL DEFAULT '';", ""));
+  }
   const controls = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'agent_sessions'").first();
   if (!controls) {
     const columns = await env.DB.prepare("PRAGMA table_info(agents)").all<{ name: string }>();
@@ -1191,6 +1225,29 @@ async function runSql(env: Env, script: string) {
 
 function assistantReady(c: { env: Env; req: { url: string } }): boolean {
   return publicConfig(readConfig(c.env, c.req.url)).llmConfigured;
+}
+
+async function deliverReportReminders(env: Env) {
+  const config = readConfig(env);
+  const emailConfigured = Boolean(config.emailApiKey && config.emailFrom && config.emailProvider === "resend");
+  return runReportReminders(fromD1(env.DB), {
+    emailConfigured,
+    deliver: async (summary) => {
+      try {
+        return await sendEmail({
+          provider: config.emailProvider,
+          apiKey: config.emailApiKey,
+          from: config.emailFrom,
+          to: summary.agent.email,
+          subject: summary.subject,
+          text: summary.body,
+        });
+      } catch (error) {
+        console.error(error);
+        return "failed";
+      }
+    },
+  });
 }
 
 async function deliverAlerts(env: Env) {
@@ -1457,37 +1514,35 @@ function policyFromBody(body: Record<string, unknown>): PolicyInput {
   };
 }
 
-function sanitizeMapping(value: unknown, headers: string[]): ColumnMapping {
-  const mapping: ColumnMapping = {};
-  const source = (value ?? {}) as Record<string, unknown>;
-  for (const field of IMPORT_FIELDS) {
-    const column = source[field];
-    mapping[field as ImportField] = typeof column === "string" && headers.includes(column) ? column : null;
+function tableFromBody(body: Record<string, unknown>): { headers: string[]; rows: string[][] } {
+  if (Array.isArray(body.headers) && Array.isArray(body.rows)) {
+    const headers = body.headers.map((header) => String(header));
+    const rows = body.rows.map((row) => (Array.isArray(row) ? row.map((cell) => String(cell ?? "")) : []));
+    const size = JSON.stringify(rows).length;
+    if (size > 2_000_000) throw new HttpError("That file is too large. Split it and try again.", 400);
+    if (!headers.length) throw new HttpError("Choose a CSV or Excel file.", 400);
+    return { headers, rows };
   }
-  return mapping;
+  const csv = String(body.csv ?? "");
+  if (!csv.trim()) throw new HttpError("Choose a CSV or Excel file.", 400);
+  if (csv.length > 2_000_000) throw new HttpError("That file is too large. Split it and try again.", 400);
+  return parseCsv(csv);
 }
 
-function sanitizeStatusMap(value: unknown): Record<string, PolicyStatus> {
-  const map: Record<string, PolicyStatus> = {};
-  if (!value || typeof value !== "object") return map;
-  for (const [key, status] of Object.entries(value as Record<string, unknown>)) {
-    if (typeof status === "string" && isStatus(status)) map[key] = status;
-  }
-  return map;
+function carrierInput(body: Record<string, unknown>) {
+  return {
+    name: String(body.name ?? ""),
+    writingNumber: String(body.writingNumber ?? ""),
+    appointmentStatus: String(body.appointmentStatus ?? ""),
+    portalUrl: String(body.portalUrl ?? ""),
+    notes: String(body.notes ?? ""),
+  };
 }
 
 async function readJson(c: { req: { json: () => Promise<unknown> } }): Promise<Record<string, unknown>> {
   const body = await c.req.json().catch(() => null);
   if (!body || typeof body !== "object" || Array.isArray(body)) throw new HttpError("Request body must be JSON.", 400);
   return body as Record<string, unknown>;
-}
-
-async function readCsv(c: { req: { json: () => Promise<unknown> } }): Promise<string> {
-  const body = await readJson(c);
-  const csv = String(body.csv ?? "");
-  if (!csv.trim()) throw new HttpError("Choose a CSV file.", 400);
-  if (csv.length > 2_000_000) throw new HttpError("That file is too large. Split it and try again.", 400);
-  return csv;
 }
 
 async function limited(c: { env: Env }, email: string): Promise<boolean> {

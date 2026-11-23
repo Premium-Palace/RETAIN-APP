@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { NavLink, Navigate, Outlet, useLocation, useNavigate } from "react-router";
+import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate } from "react-router";
 import {
   AlertTriangle,
   Bell,
+  Building2,
   ChevronDown,
   CreditCard,
   FileText,
@@ -33,6 +34,7 @@ const links = [
   { to: "/messages", label: "Messages", icon: Inbox },
   { to: "/documents", label: "Documents", icon: FileText },
   { to: "/import", label: "Import", icon: Upload },
+  { to: "/carriers", label: "Carriers", icon: Building2 },
   { to: "/alerts", label: "Alerts", icon: Bell },
 ];
 
@@ -154,6 +156,7 @@ export function Shell() {
           ) : null}
         </header>
         <main className="mx-auto w-full max-w-6xl px-4 py-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:px-6">
+          {agent.access ? <StaleReportNotice /> : null}
           <Outlet />
         </main>
       </div>
@@ -242,6 +245,24 @@ function SideLink({ to, label, icon: Icon, end = false }: { to: string; label: s
 
 export function FullPage({ label }: { label: string }) {
   return <div className="grid min-h-screen place-items-center text-sm text-muted">{label}</div>;
+}
+
+function StaleReportNotice() {
+  const [names, setNames] = useState<string[]>([]);
+  useEffect(() => {
+    api<{ carriers: { name: string; stale: boolean }[] }>("/api/carriers")
+      .then((result) => setNames(result.carriers.filter((carrier) => carrier.stale).map((carrier) => carrier.name)))
+      .catch(() => setNames([]));
+  }, []);
+  if (!names.length) return null;
+  return (
+    <div className="mb-4">
+      <Notice>
+        Upload fresh carrier reports. {names.length} {names.length === 1 ? "carrier has" : "carriers have"} not been imported in over 7 days.{" "}
+        <Link className="underline" to="/carriers">My carriers</Link>
+      </Notice>
+    </div>
+  );
 }
 
 export function Notice({ children, tone = "error" }: { children: React.ReactNode; tone?: "error" | "ok" }) {

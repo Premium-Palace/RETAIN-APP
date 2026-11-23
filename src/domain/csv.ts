@@ -143,6 +143,10 @@ export type ImportedPolicy = {
   paidToDate: string | null;
   graceEnd: string | null;
   dedupeKey: string;
+  potentialLapse?: boolean;
+  pastDueFlag?: string;
+  priorCarrier?: string;
+  priorPolicyNumber?: string;
 };
 
 export type ImportPlan = {
