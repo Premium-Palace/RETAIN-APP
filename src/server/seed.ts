@@ -1,4 +1,6 @@
-import { addDays, todayIso } from "../domain/values";
+import { PRODUCT_CATALOG } from "../domain/catalog";
+import { dedupeKey } from "../domain/book";
+import { phoneDigits, addDays, todayIso } from "../domain/values";
 import { DEMO_LOGO_BASE64, DEMO_LOGO_MIME } from "./demo-logo";
 import { hashPassword } from "./passwords";
 import { createPolicy, getAgentByEmail, insertAgent, type PolicyInput } from "./repo";
@@ -364,6 +366,7 @@ export async function seedDemo(sql: Sql, now = new Date()): Promise<{ created: b
   }
   await seedBookForAgent(sql, agent.id, now);
   await ensureDemoTeam(sql, now);
+  await seedPortal(sql, now);
   if (!existing) await sql.run("INSERT INTO app_flags (key, value) VALUES ('seed_v1', ?)", [stamp]);
   return { created: !existing };
 }
@@ -421,4 +424,117 @@ export async function seedBookForAgent(sql: Sql, agentId: string, now = new Date
     }
   }
   return added;
+}
+
+const PORTAL_AGENTS: [string, string, number, number][] = [
+  ["Avery Lang", "avery.lang@premiumpalace.example", 70, 12000],
+  ["Blake Nguyen", "blake.nguyen@premiumpalace.example", 75, 10000],
+  ["Carmen Ortiz", "carmen.ortiz@premiumpalace.example", 60, 8000],
+  ["Devon Shah", "devon.shah@premiumpalace.example", 85, 15000],
+  ["Ellis Hart", "ellis.hart@premiumpalace.example", 55, 7000],
+  ["Frankie Quinn", "frankie.quinn@premiumpalace.example", 80, 11000],
+  ["Greer Solano", "greer.solano@premiumpalace.example", 65, 9000],
+];
+
+export async function seedPortal(sql: Sql, now = new Date()): Promise<void> {
+  const flag = await sql.get("SELECT key FROM app_flags WHERE key = 'portal_v1'");
+  if (flag) return;
+  const casey = await getAgentByEmail(sql, DEMO_AGENT_EMAIL);
+  const team = await getTeamBySlug(sql, "premium-palace");
+  if (!casey || !team) return;
+  const stamp = now.toISOString();
+  const today = todayIso(now);
+  await sql.run(
+    "UPDATE agents SET monthly_goal = 20000, comp_level = 80, advance_percent = 75, advance_months = 9, updated_at = ? WHERE id = ?",
+    [stamp, casey.id],
+  );
+  const people = [casey];
+  const passwordHash = await hashPassword(DEMO_PASSWORD);
+  for (const [name, email, comp, goal] of PORTAL_AGENTS) {
+    let agent = await getAgentByEmail(sql, email);
+    if (!agent) {
+      agent = await insertAgent(sql, {
+        email,
+        passwordHash,
+        name,
+        phone: "+1 555-010-0190",
+        agencyName: "Premium Palace",
+        subscriptionStatus: "active",
+        trialEndsAt: null,
+        now: stamp,
+      });
+    }
+    await sql.run("UPDATE agents SET comp_level = ?, monthly_goal = ?, advance_percent = 75, advance_months = 9, updated_at = ? WHERE id = ?", [
+      comp,
+      goal,
+      stamp,
+      agent.id,
+    ]);
+    if (!(await getMembership(sql, agent.id))) {
+      await sql.run("INSERT INTO team_members (team_id, agent_id, role, created_at) VALUES (?, ?, 'agent', ?)", [team.id, agent.id, stamp]);
+    }
+    people.push(agent);
+  }
+  let sequence = 0;
+  for (const person of people) {
+    for (let index = 0; index < 10; index += 1) {
+      sequence += 1;
+      const entry = PRODUCT_CATALOG[sequence % PRODUCT_CATALOG.length];
+      const product = entry.products[index % entry.products.length];
+      const sold = addDays(today, -((sequence * 3) % 60));
+      const bucket = sequence % 10;
+      const pipeline = bucket < 4 ? "Issue Paid" : bucket < 7 ? "Approved" : bucket < 9 ? "Underwriting" : "Cancelled";
+      const status = pipeline === "Issue Paid" ? "Active" : pipeline === "Cancelled" ? "Cancelled" : "Pending issuance";
+      const premium = 900 + (sequence % 12) * 125;
+      const id = crypto.randomUUID();
+      try {
+        await sql.run(
+          `INSERT INTO policies (
+            id, agent_id, client_name, phone, phone_digits, carrier, policy_number, product, monthly_premium,
+            effective_date, writing_agent, status, notes, lapse_reason, potential_lapse, sms_consent, sms_opted_out,
+            dedupe_key, created_at, updated_at, pipeline_status, sold_date, annual_premium, needs_cancel, approved_at, issue_paid_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', 0, 0, 0, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+          [
+            id,
+            person.id,
+            `Client ${sequence} Example`,
+            `555-010-${String(2000 + sequence).slice(-4)}`,
+            phoneDigits(`555-010-${String(2000 + sequence).slice(-4)}`),
+            entry.carrier,
+            `PP-${sequence}`,
+            product,
+            Math.round((premium / 12) * 100) / 100,
+            addDays(sold, 14),
+            person.name,
+            status,
+            dedupeKey(entry.carrier, `PP-${sequence}`, person.name),
+            stamp,
+            stamp,
+            pipeline,
+            sold,
+            premium,
+            pipeline === "Approved" || pipeline === "Issue Paid" ? `${sold}T15:00:00.000Z` : null,
+            pipeline === "Issue Paid" ? `${sold}T15:00:00.000Z` : null,
+          ],
+        );
+      } catch (error) {
+        if (!String(error).includes("UNIQUE")) throw error;
+      }
+    }
+    for (let back = 0; back < 45; back += 2) {
+      const day = addDays(today, -back);
+      const weekday = new Date(`${day}T00:00:00Z`).getUTCDay();
+      if (weekday === 0 || weekday === 6) continue;
+      await sql.run(
+        `INSERT INTO daily_kpis (id, agent_id, day, dials, answers, presentations, appointments, lead_spend, deposits, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [crypto.randomUUID(), person.id, day, 20 + (back % 15), 6 + (back % 5), 2 + (back % 3), back % 2, 15, back % 4 === 0 ? 400 : 0, stamp, stamp],
+      );
+    }
+  }
+  await sql.run(
+    "INSERT INTO expenses (id, agent_id, amount, category, note, spent_on, created_at) VALUES (?, ?, 240, 'Licensing', 'State filing', ?, ?)",
+    [crypto.randomUUID(), casey.id, addDays(today, -10), stamp],
+  );
+  await sql.run("INSERT INTO app_flags (key, value) VALUES ('portal_v1', ?)", [stamp]);
 }

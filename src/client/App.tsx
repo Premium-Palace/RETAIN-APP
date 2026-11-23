@@ -6,8 +6,8 @@ import { AccountDetailPage, AdminAccessPage, AdminAccountsPage, AdminAuditPage, 
 import { LoginPage, SignupPage, TeamSignInPage } from "./pages/AuthPages";
 import { BrandingPage } from "./pages/BrandingPage";
 import { BillingPage } from "./pages/BillingPage";
+import { BookDeskPage } from "./pages/BookDeskPage";
 import { BookPage } from "./pages/BookPage";
-import { DashboardPage } from "./pages/DashboardPage";
 import { DocumentsPage } from "./pages/DocumentsPage";
 import { FollowUpsPage } from "./pages/FollowUpsPage";
 import { CarriersPage } from "./pages/CarriersPage";
@@ -15,6 +15,7 @@ import { ImportPage } from "./pages/ImportPage";
 import { JoinPage } from "./pages/JoinPage";
 import { MessagesPage } from "./pages/MessagesPage";
 import { ResetPasswordPage } from "./pages/ResetPasswordPage";
+import { RetentionPage, SoonPage, TrackerRoute } from "./pages/PortalPages";
 import { SettingsPage } from "./pages/SettingsPage";
 
 export function App() {
@@ -26,8 +27,15 @@ export function App() {
       <Route path="/reset-password/:token" element={<ResetPasswordPage />} />
       <Route path="/join/:token" element={<JoinPage />} />
       <Route element={<Shell />}>
-        <Route path="/" element={<DashboardPage />} />
-        <Route path="/book" element={<BookPage view="book" />} />
+        <Route path="/" element={<TrackerRoute />} />
+        <Route path="/tracker" element={<TrackerRoute />} />
+        <Route path="/book" element={<BookDeskPage />} />
+        <Route path="/hq" element={<SoonPage title="Agency HQ" text="Performance and building views for managers are next. Your downline still lives in Admin." />} />
+        <Route path="/crm" element={<SoonPage title="CRM" text="Tasks, the pipeline, and clients are next. Follow-ups still live in Retention." />} />
+        <Route path="/leaderboard" element={<SoonPage title="Leaderboard" text="The org leaderboard is next." />} />
+        <Route path="/retention" element={<RetentionPage />} />
+        <Route path="/licensing" element={<SoonPage title="Licensing Center" text="State license tables are next. Add your license numbers when that page opens." />} />
+        <Route path="/worksheet" element={<SoonPage title="Client Worksheet" text="The confidential client worksheet is next." />} />
         <Route path="/at-risk" element={<BookPage view="at-risk" />} />
         <Route path="/pending" element={<BookPage view="pending" />} />
         <Route path="/follow-ups" element={<FollowUpsPage />} />

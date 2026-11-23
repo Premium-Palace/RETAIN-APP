@@ -64,7 +64,9 @@ import { seedBookForAgent, seedDemo } from "../src/server/seed";
 import { createAgentCarrier, deleteAgentCarrier, listAgentCarriers, updateAgentCarrier } from "../src/server/carrier-book";
 import { cleanMapping, cleanStatusMap, commitCarrierImport, listImportPresets, previewCarrierImport, saveImportPreset } from "../src/server/imports";
 import { acceptOwnerInvite, createOwnerInvite, getOwnerInvite, listOwnerInvites, previewOwnerInvite, revokeOwnerInvite } from "../src/server/owner-invites";
-import { ASSISTANT_SQL, CARRIERS_SQL, COMP_SQL, DOCUMENTS_SQL, MIGRATION_SQL, OWNER_INVITES_SQL, SIGN_IN_SQL, TEAMS_SQL } from "../src/server/schema";
+import { timeframeRange, type Timeframe } from "../src/domain/pipeline";
+import { addCatalogProduct, addExpense, attention, listCatalog, listDeals, markIssuePaid, setGoal, submitDeal, tracker, updateDeal, upsertKpi, ensureCatalog } from "../src/server/desk";
+import { ASSISTANT_SQL, CARRIERS_SQL, COMP_SQL, DOCUMENTS_SQL, MIGRATION_SQL, OWNER_INVITES_SQL, PIPELINE_SQL, SIGN_IN_SQL, TEAMS_SQL } from "../src/server/schema";
 import {
   adminOverview,
   assertPlatformOwner,
@@ -414,6 +416,14 @@ authed.use("/policies", requireAccess);
 authed.use("/policies/*", requireAccess);
 authed.use("/kpis", requireAccess);
 authed.use("/import/*", requireAccess);
+authed.use("/deals", requireAccess);
+authed.use("/deals/*", requireAccess);
+authed.use("/catalog", requireAccess);
+authed.use("/kpis", requireAccess);
+authed.use("/expenses", requireAccess);
+authed.use("/goal", requireAccess);
+authed.use("/tracker", requireAccess);
+authed.use("/attention", requireAccess);
 authed.use("/carriers", requireAccess);
 authed.use("/carriers/*", requireAccess);
 authed.use("/messages", requireAccess);
@@ -472,6 +482,121 @@ authed.patch("/policies/:id", async (c) => {
   );
   if (!policy) throw new HttpError("Policy not found.", 404);
   return c.json({ policy: toPolicyJson(policy) });
+});
+
+authed.get("/catalog", async (c) => {
+  await ensureCatalog(c.get("sql"), new Date().toISOString());
+  return c.json(await listCatalog(c.get("sql"), c.get("agent").id));
+});
+
+authed.post("/catalog", async (c) => {
+  const body = await readJson(c);
+  const config = readConfig(c.env, c.req.url);
+  const owner = isPlatformOwner(c.get("agent").email, config);
+  await addCatalogProduct(c.get("sql"), c.get("agent").id, String(body.carrier ?? ""), String(body.product ?? ""), new Date().toISOString(), owner);
+  return c.json({ ok: true }, 201);
+});
+
+authed.get("/deals", async (c) => {
+  const url = new URL(c.req.url);
+  const today = new Date().toISOString().slice(0, 10);
+  return c.json({
+    deals: await listDeals(c.get("sql"), c.get("agent").id, {
+      timeframe: url.searchParams.get("timeframe") ?? "ytd",
+      from: url.searchParams.get("from") ?? "",
+      to: url.searchParams.get("to") ?? "",
+      carrier: url.searchParams.get("carrier") ?? "",
+      pipeline: url.searchParams.get("pipeline") ?? "",
+      q: url.searchParams.get("q") ?? "",
+      today,
+    }),
+  });
+});
+
+authed.post("/deals", async (c) => {
+  const body = await readJson(c);
+  const deal = await submitDeal(c.get("sql"), c.get("agent").id, {
+    clientName: String(body.clientName ?? ""),
+    phone: String(body.phone ?? ""),
+    annualPremium: Number(body.annualPremium),
+    policyNumber: String(body.policyNumber ?? ""),
+    carrier: String(body.carrier ?? ""),
+    product: String(body.product ?? ""),
+    soldDate: String(body.soldDate ?? ""),
+    effectiveDate: String(body.effectiveDate ?? ""),
+    needsCancel: Boolean(body.needsCancel),
+    pipeline: body.pipeline === "Approved" ? "Approved" : "Underwriting",
+  }, new Date().toISOString());
+  return c.json({ deal }, 201);
+});
+
+authed.patch("/deals/:id", async (c) => {
+  const body = await readJson(c);
+  const deal = await updateDeal(c.get("sql"), c.get("agent").id, c.req.param("id"), {
+    carrier: body.carrier == null ? undefined : String(body.carrier),
+    product: body.product == null ? undefined : String(body.product),
+    pipeline: body.pipeline == null ? undefined : String(body.pipeline),
+    annualPremium: body.annualPremium == null ? undefined : Number(body.annualPremium),
+    phone: body.phone == null ? undefined : String(body.phone),
+    effectiveDate: body.effectiveDate == null ? undefined : String(body.effectiveDate),
+    soldDate: body.soldDate == null ? undefined : String(body.soldDate),
+    needsCancel: body.needsCancel == null ? undefined : Boolean(body.needsCancel),
+  }, new Date().toISOString());
+  return c.json({ deal });
+});
+
+authed.post("/deals/:id/issue-paid", async (c) => {
+  const deal = await markIssuePaid(c.get("sql"), c.get("agent").id, c.req.param("id"), new Date().toISOString());
+  return c.json({ deal });
+});
+
+authed.post("/kpis", async (c) => {
+  const body = await readJson(c);
+  const id = await upsertKpi(c.get("sql"), c.get("agent").id, {
+    day: String(body.day ?? ""),
+    dials: Number(body.dials ?? 0),
+    answers: Number(body.answers ?? 0),
+    presentations: Number(body.presentations ?? 0),
+    appointments: Number(body.appointments ?? 0),
+    leadSpend: Number(body.leadSpend ?? 0),
+    deposits: Number(body.deposits ?? 0),
+  }, new Date().toISOString());
+  return c.json({ id });
+});
+
+authed.post("/expenses", async (c) => {
+  const body = await readJson(c);
+  const id = await addExpense(c.get("sql"), c.get("agent").id, {
+    amount: Number(body.amount),
+    category: String(body.category ?? ""),
+    note: String(body.note ?? ""),
+    spentOn: String(body.spentOn ?? ""),
+  }, new Date().toISOString());
+  return c.json({ id }, 201);
+});
+
+authed.post("/goal", async (c) => {
+  const body = await readJson(c);
+  await setGoal(c.get("sql"), c.get("agent").id, Number(body.monthlyGoal), new Date().toISOString());
+  return c.json({ ok: true });
+});
+
+authed.get("/tracker", async (c) => {
+  const url = new URL(c.req.url);
+  const today = new Date().toISOString().slice(0, 10);
+  const hero = url.searchParams.get("hero") === "mtd" ? "mtd" : "annual";
+  const frame = (url.searchParams.get("timeframe") || "mtd") as Timeframe;
+  const range = timeframeRange(frame, today, { from: url.searchParams.get("from") ?? "", to: url.searchParams.get("to") ?? "" });
+  return c.json(await tracker(c.get("sql"), c.get("agent").id, {
+    hero,
+    cardFrom: range.from,
+    cardTo: range.to,
+    today,
+  }));
+});
+
+authed.get("/attention", async (c) => {
+  return c.json(await attention(c.get("sql"), c.get("agent").id, new Date().toISOString().slice(0, 10)));
 });
 
 authed.delete("/policies/:id", async (c) => {
@@ -1278,6 +1403,38 @@ async function ensureSchema(env: Env) {
     const names = new Set((columns.results ?? []).map((column) => column.name));
     if (!names.has("parent_team_id")) await env.DB.prepare("ALTER TABLE teams ADD COLUMN parent_team_id TEXT").run();
     await runSql(env, OWNER_INVITES_SQL.replace("ALTER TABLE teams ADD COLUMN parent_team_id TEXT;", ""));
+  }
+  const kpis = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'daily_kpis'").first();
+  if (!kpis) {
+    const policyColumns = await env.DB.prepare("PRAGMA table_info(policies)").all<{ name: string }>();
+    const policyNames = new Set((policyColumns.results ?? []).map((column) => column.name));
+    const agentColumns = await env.DB.prepare("PRAGMA table_info(agents)").all<{ name: string }>();
+    const agentNames = new Set((agentColumns.results ?? []).map((column) => column.name));
+    const policyAdds: [string, string][] = [
+      ["pipeline_status", "TEXT NOT NULL DEFAULT ''"],
+      ["sold_date", "TEXT"],
+      ["annual_premium", "REAL"],
+      ["needs_cancel", "INTEGER NOT NULL DEFAULT 0"],
+      ["approved_at", "TEXT"],
+      ["issue_paid_at", "TEXT"],
+    ];
+    for (const [name, type] of policyAdds) {
+      if (!policyNames.has(name)) await env.DB.prepare(`ALTER TABLE policies ADD COLUMN ${name} ${type}`).run();
+    }
+    const agentAdds: [string, string][] = [
+      ["monthly_goal", "REAL NOT NULL DEFAULT 0"],
+      ["comp_level", "REAL NOT NULL DEFAULT 0"],
+      ["advance_percent", "REAL NOT NULL DEFAULT 75"],
+      ["advance_months", "INTEGER NOT NULL DEFAULT 9"],
+      ["npn", "TEXT NOT NULL DEFAULT ''"],
+      ["resident_state", "TEXT NOT NULL DEFAULT ''"],
+      ["license_numbers", "TEXT NOT NULL DEFAULT ''"],
+      ["timezone", "TEXT NOT NULL DEFAULT 'America/New_York'"],
+    ];
+    for (const [name, type] of agentAdds) {
+      if (!agentNames.has(name)) await env.DB.prepare(`ALTER TABLE agents ADD COLUMN ${name} ${type}`).run();
+    }
+    await runSql(env, PIPELINE_SQL.split(";").filter((statement) => !/^\s*ALTER\s/i.test(statement.trim())).join(";"));
   }
   const controls = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'agent_sessions'").first();
   if (!controls) {
