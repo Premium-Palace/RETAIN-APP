@@ -7,6 +7,7 @@ import { BrandingPage } from "./pages/BrandingPage";
 import { BillingPage } from "./pages/BillingPage";
 import { BookPage } from "./pages/BookPage";
 import { DashboardPage } from "./pages/DashboardPage";
+import { DocumentsPage } from "./pages/DocumentsPage";
 import { FollowUpsPage } from "./pages/FollowUpsPage";
 import { ImportPage } from "./pages/ImportPage";
 import { MessagesPage } from "./pages/MessagesPage";
@@ -28,6 +29,7 @@ export function App() {
         <Route path="/follow-ups" element={<FollowUpsPage />} />
         <Route path="/messages" element={<MessagesPage />} />
         <Route path="/import" element={<ImportPage />} />
+        <Route path="/documents" element={<DocumentsPage />} />
         <Route path="/alerts" element={<AlertsPage />} />
         <Route path="/billing" element={<BillingPage />} />
         <Route path="/settings" element={<SettingsPage />} />

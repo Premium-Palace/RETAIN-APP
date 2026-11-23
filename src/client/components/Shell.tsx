@@ -5,6 +5,7 @@ import {
   Bell,
   ChevronDown,
   CreditCard,
+  FileText,
   Hourglass,
   Inbox,
   LayoutDashboard,
@@ -30,6 +31,7 @@ const links = [
   { to: "/pending", label: "Pending", icon: Hourglass },
   { to: "/follow-ups", label: "Follow-ups", icon: MessageSquare },
   { to: "/messages", label: "Messages", icon: Inbox },
+  { to: "/documents", label: "Documents", icon: FileText },
   { to: "/import", label: "Import", icon: Upload },
   { to: "/alerts", label: "Alerts", icon: Bell },
 ];

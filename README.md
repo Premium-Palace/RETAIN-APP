@@ -166,4 +166,5 @@ Do not commit carrier exports. They contain client personal data. Map them in th
 - `migrations/0004_comp.sql` complimentary access and the owner audit log. It is kept identical to `COMP_SQL`. Apply it with the other remote migrations before the next deploy. Set `OWNER_EMAILS` in the Worker vars at that time.
 - `migrations/0005_sign_ins.sql` records the last sign-in time. It is kept identical to `SIGN_IN_SQL`.
 - `migrations/0006_account_controls.sql` adds a disabled flag, session rows for force sign-out, and one-time password reset links. It is kept identical to `ACCOUNT_CONTROL_SQL`. Apply it before the next deploy.
+- `migrations/0007_documents.sql` stores policy packet metadata, prior coverage, secure links, and the document send log. PDF files up to 512KB are stored in D1. Larger PDFs, up to 15MB, go to the existing KV binding under a `doc:` key. If you add an R2 bucket, bind it as `FILES` and the worker will use that instead of KV. No R2 binding is configured yet.
 - `public/_headers` sets Content-Type on static files when an upload did not store one.

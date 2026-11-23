@@ -1,3 +1,4 @@
+import { Link } from "react-router";
 import { formatDate, formatMoney } from "../../domain/values";
 import type { Policy } from "../types";
 import { Badge } from "./ui/badge";
@@ -72,8 +73,9 @@ export function PolicyTable({
               <td className="whitespace-nowrap px-3 py-3">{formatDate(policy.dateFlagged)}</td>
               <td className="whitespace-nowrap px-3 py-3">{formatDate(policy.paidToDate)}</td>
               <td className="whitespace-nowrap px-3 py-3">{formatDate(policy.graceEnd)}</td>
-              <td className="px-3 py-3">
-                <button type="button" className="text-sm font-medium text-teal-dark hover:underline" onClick={() => onEdit(policy)}>
+              <td className="whitespace-nowrap px-3 py-3">
+                <Link className="text-sm font-medium text-teal-dark hover:underline" to={`/documents?policy=${policy.id}`}>Documents</Link>
+                <button type="button" className="ml-3 text-sm font-medium text-teal-dark hover:underline" onClick={() => onEdit(policy)}>
                   Edit
                 </button>
               </td>

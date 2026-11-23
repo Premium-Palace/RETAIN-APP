@@ -47,8 +47,23 @@ import {
   type AgentRow,
   type PolicyInput,
 } from "../src/server/repo";
+import {
+  createLink,
+  defaultSendBody,
+  listDocuments,
+  openLink,
+  prepareSurrenderSend,
+  previewSurrender,
+  readDocumentBytes,
+  recordSend,
+  revokeLink,
+  savePdf,
+  textBody,
+  updatePriorCoverage,
+  type FileStore,
+} from "../src/server/documents";
 import { seedBookForAgent, seedDemo } from "../src/server/seed";
-import { ASSISTANT_SQL, COMP_SQL, MIGRATION_SQL, SIGN_IN_SQL, TEAMS_SQL } from "../src/server/schema";
+import { ASSISTANT_SQL, COMP_SQL, DOCUMENTS_SQL, MIGRATION_SQL, SIGN_IN_SQL, TEAMS_SQL } from "../src/server/schema";
 import {
   adminOverview,
   assertPlatformOwner,
@@ -142,6 +157,29 @@ app.onError((error, c) => {
 });
 
 app.get("/api/health", (c) => c.json({ ok: true, service: "retain" }));
+
+app.get("/api/files/:token", async (c) => {
+  const opened = await openLink(c.get("sql"), c.req.param("token"), new Date().toISOString());
+  if ("error" in opened) {
+    const expired = opened.error === "expired";
+    return c.text(expired ? "This link has expired or was revoked." : "This link was not found.", expired ? 410 : 404);
+  }
+  if (opened.document.kind === "surrender_guide") {
+    const body = escapeHtml(opened.document.body ?? "");
+    return c.body(`<!doctype html><html><body><pre style="white-space:pre-wrap;font-family:Georgia,serif">${body}</pre></body></html>`, 200, {
+      "Content-Type": "text/html; charset=utf-8",
+    });
+  }
+  const bytes = await readDocumentBytes(c.get("sql"), fileStore(c.env), opened.document.agent_id, opened.document.id);
+  const body = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+  return new Response(body, {
+    status: 200,
+    headers: {
+      "Content-Type": "application/pdf",
+      "Content-Disposition": `attachment; filename="${opened.document.filename.replace(/"/g, "")}"`,
+    },
+  });
+});
 
 app.get("/api/config", (c) => c.json(publicConfig(readConfig(c.env, c.req.url))));
 
@@ -339,6 +377,8 @@ authed.use("/import/*", requireAccess);
 authed.use("/messages", requireAccess);
 authed.use("/messages/*", requireAccess);
 authed.use("/alerts", requireAccess);
+authed.use("/documents", requireAccess);
+authed.use("/documents/*", requireAccess);
 authed.use("/assistant", requireAccess);
 authed.use("/assistant/*", requireAccess);
 authed.use("/team", requireAccess);
@@ -612,6 +652,140 @@ authed.post("/assistant/actions/:id/cancel", async (c) => {
     now: new Date().toISOString(),
   });
   return c.json(result);
+});
+
+authed.get("/documents", async (c) => {
+  const policyId = new URL(c.req.url).searchParams.get("policyId") ?? "";
+  return c.json(await listDocuments(c.get("sql"), c.get("agent").id, policyId));
+});
+
+authed.post("/documents/packets", async (c) => uploadDocument(c, "packet"));
+authed.post("/documents/forms", async (c) => uploadDocument(c, "surrender_form"));
+
+authed.patch("/documents/prior", async (c) => {
+  const body = await readJson(c);
+  await updatePriorCoverage(c.get("sql"), c.get("agent").id, String(body.policyId ?? ""), {
+    priorCarrier: String(body.priorCarrier ?? ""),
+    priorPolicyNumber: String(body.priorPolicyNumber ?? ""),
+    priorInsured: String(body.priorInsured ?? ""),
+    priorOwner: String(body.priorOwner ?? ""),
+    priorFaceAmount: String(body.priorFaceAmount ?? ""),
+  });
+  return c.json({ ok: true });
+});
+
+authed.get("/documents/preview", async (c) => {
+  const policyId = new URL(c.req.url).searchParams.get("policyId") ?? "";
+  const brand = (await presentationExtras(c.get("sql"), c.get("agent").id)).brand;
+  return c.json(await previewSurrender(c.get("sql"), c.get("agent").id, policyId, brand.agencyLabel));
+});
+
+authed.post("/documents/:id/revoke", async (c) => {
+  await revokeLink(c.get("sql"), c.get("agent").id, c.req.param("id"), new Date().toISOString());
+  return c.json({ ok: true });
+});
+
+authed.post("/documents/send", async (c) => {
+  const body = await readJson(c);
+  const agent = c.get("agent");
+  const policyId = String(body.policyId ?? "");
+  const channel = body.channel === "text" ? "text" : body.channel === "email" ? "email" : "link";
+  const now = new Date().toISOString();
+  const brand = (await presentationExtras(c.get("sql"), agent.id)).brand;
+  const config = readConfig(c.env, c.req.url);
+  let documentId = String(body.documentId ?? "");
+  let linkId = "";
+  let token = "";
+  let kind = String(body.kind ?? "packet");
+  if (kind === "surrender") {
+    const prepared = await prepareSurrenderSend(c.get("sql"), {
+      agentId: agent.id,
+      policyId,
+      agencyName: brand.agencyLabel,
+      confirmations: {
+        issuedInForce: Boolean(body.issuedInForce),
+        replacementForms: Boolean(body.replacementForms),
+        clientRequested: Boolean(body.clientRequested),
+      },
+      now,
+    });
+    documentId = prepared.documentId;
+    linkId = prepared.link.id;
+    token = prepared.link.token;
+    if (body.formId) {
+      const formLink = await createLink(c.get("sql"), agent.id, String(body.formId), now);
+      const formUrl = `${config.appUrl}/api/files/${formLink.token}`;
+      await c.get("sql").run(
+        "UPDATE client_documents SET body = body || ? WHERE id = ? AND agent_id = ?",
+        [`\n\nSurrender form (secure download): ${formUrl}`, documentId, agent.id],
+      );
+      token = `${token}\n${formUrl}`;
+    }
+  } else {
+    const link = await createLink(c.get("sql"), agent.id, documentId, now);
+    linkId = link.id;
+    token = link.token;
+    kind = "packet";
+  }
+  const [guideToken, formUrl = ""] = token.split("\n");
+  const url = `${config.appUrl}/api/files/${guideToken}`;
+  const fallback = defaultSendBody(kind === "surrender" ? "surrender" : "packet", {
+    firstName: String(body.firstName ?? "there"),
+    agentName: agent.name,
+    agencyName: brand.agencyLabel,
+    priorCarrier: String(body.priorCarrier ?? ""),
+    link: url,
+  });
+  let message = String(body.body ?? "").trim() || fallback;
+  if (!message.includes(url)) message = `${message}\n${url}`;
+  if (formUrl && !message.includes(formUrl)) message = `${message}\nSurrender form: ${formUrl}`;
+  if (channel === "text") message = textBody(message);
+  let status = "link";
+  if (channel === "email") {
+    const delivered = await sendEmail({
+      provider: config.emailProvider,
+      apiKey: config.emailApiKey,
+      from: config.emailFrom,
+      to: String(body.to ?? ""),
+      subject: kind === "surrender" ? "Life insurance surrender guide" : "Your life insurance document",
+      text: message,
+    });
+    status = delivered === "sent" ? "sent" : "unconfigured";
+  } else if (channel === "text") {
+    const policy = await getPolicy(c.get("sql"), agent.id, policyId);
+    const creds = await twilioForAgent(agent, config);
+    const decision = decideSend({
+      body: message,
+      consent: Boolean(policy?.sms_consent),
+      optedOut: Boolean(policy?.sms_opted_out),
+      twilioReady: Boolean(creds),
+      approved: true,
+    });
+    if (!creds) status = "unconfigured";
+    else if (!decision.ok) status = "blocked";
+    else {
+      try {
+        await sendTwilioMessage({ accountSid: creds.accountSid, authToken: creds.authToken, from: creds.from, to: String(body.to || policy?.phone || ""), body: message });
+        status = "sent";
+      } catch (error) {
+        status = "failed";
+        console.error(error);
+      }
+    }
+  }
+  await recordSend(c.get("sql"), {
+    agentId: agent.id,
+    policyId,
+    documentId,
+    linkId,
+    kind,
+    channel,
+    to: String(body.to ?? ""),
+    status,
+    note: message.slice(0, 500),
+    now,
+  });
+  return c.json({ status, url, message });
 });
 
 authed.get("/alerts", async (c) => {
@@ -978,6 +1152,8 @@ async function ensureSchema(env: Env) {
   if (!comp) await runSql(env, COMP_SQL);
   const signIns = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'agent_sign_ins'").first();
   if (!signIns) await runSql(env, SIGN_IN_SQL);
+  const documents = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'client_documents'").first();
+  if (!documents) await runSql(env, DOCUMENTS_SQL);
   const controls = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'agent_sessions'").first();
   if (!controls) {
     const columns = await env.DB.prepare("PRAGMA table_info(agents)").all<{ name: string }>();
@@ -1059,6 +1235,50 @@ async function currentAgent(c: { env: Env; req: { header: (name: string) => stri
   const agent = await getAgent(c.get("sql"), agentId);
   if (!agent || agent.disabled) return null;
   return agent;
+}
+
+function fileStore(env: Env): FileStore {
+  return {
+    async put(key, bytes, mime) {
+      if (env.FILES) {
+        await env.FILES.put(key, bytes, { httpMetadata: { contentType: mime } });
+        return;
+      }
+      await env.SESSIONS.put(key, bytes);
+    },
+    async get(key) {
+      if (env.FILES) {
+        const object = await env.FILES.get(key);
+        if (!object) return null;
+        const bytes = new Uint8Array(await object.arrayBuffer());
+        return { bytes, mime: object.httpMetadata?.contentType || "application/pdf" };
+      }
+      const value = await env.SESSIONS.get(key, "arrayBuffer");
+      if (!value) return null;
+      return { bytes: new Uint8Array(value), mime: "application/pdf" };
+    },
+  };
+}
+
+async function uploadDocument(c: Context<AppVars>, kind: "packet" | "surrender_form") {
+  const form = await c.req.parseBody();
+  const policyId = String(form.policyId ?? "");
+  const file = form.file;
+  if (!(file instanceof File)) throw new HttpError("Choose a PDF to upload.", 400);
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const saved = await savePdf(c.get("sql"), fileStore(c.env), {
+    agentId: c.get("agent").id,
+    policyId,
+    kind,
+    filename: file.name || "document.pdf",
+    bytes,
+    now: new Date().toISOString(),
+  });
+  return c.json({ document: { id: saved.id, filename: saved.filename, kind: saved.kind, byteSize: saved.byte_size } }, 201);
+}
+
+function escapeHtml(value: string): string {
+  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
 
 async function dropSessions(c: { env: Env; get: (key: "sql") => Sql }, accountId: string) {
