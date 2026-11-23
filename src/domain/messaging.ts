@@ -35,12 +35,14 @@ export type TemplateFacts = {
   carrier: string;
   phone: string;
   graceDate: string;
+  agencyName?: string;
 };
 
 export function fillTemplate(template: string, facts: TemplateFacts): string {
   const replacements: Record<string, string> = {
     "{FirstName}": facts.firstName || "there",
     "{AgentName}": facts.agentName || "your agent",
+    "{AgencyName}": facts.agencyName || "your agency",
     "{Carrier}": facts.carrier || "your carrier",
     "{Phone}": facts.phone || "me",
     "{GraceDate}": facts.graceDate || "the end of the grace period",

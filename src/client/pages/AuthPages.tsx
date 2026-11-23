@@ -1,16 +1,18 @@
-import { useState } from "react";
-import { Link, Navigate, useNavigate } from "react-router";
-import { BRAND_AGENCY } from "../../domain/brand";
+import { useEffect, useState } from "react";
+import { Link, Navigate, useNavigate, useParams } from "react-router";
+import { defaultBrand, type PublicBrand } from "../../domain/brand";
 import { useAuth } from "../auth";
-import { Notice } from "../components/Shell";
+import { FullPage, Notice } from "../components/Shell";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
+import { brandStyle, useDocumentBrand } from "../lib/brand";
 import { ApiError, api } from "../lib/api";
 import type { Agent } from "../types";
 
-export function LoginPage() {
+export function LoginPage({ brand = defaultBrand() }: { brand?: PublicBrand }) {
   const { agent, config, loading, setAgent } = useAuth();
+  useDocumentBrand(brand);
   const navigate = useNavigate();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -38,6 +40,7 @@ export function LoginPage() {
 
   return (
     <AuthFrame
+      brand={brand}
       title="Sign in"
       footer={
         <>
@@ -71,6 +74,7 @@ export function LoginPage() {
 
 export function SignupPage() {
   const { agent, config, loading, setAgent } = useAuth();
+  useDocumentBrand(defaultBrand());
   const navigate = useNavigate();
   const [form, setForm] = useState({ name: "", email: "", password: "", phone: "", agencyName: "" });
   const [error, setError] = useState("");
@@ -97,10 +101,11 @@ export function SignupPage() {
 
   return (
     <AuthFrame
+      brand={defaultBrand()}
       title="Create your account"
       footer={
         <>
-          Already using Retain? <Link to="/login">Sign in</Link>
+          Already have an account? <Link to="/login">Sign in</Link>
         </>
       }
     >
@@ -135,15 +140,49 @@ export function SignupPage() {
   );
 }
 
-function AuthFrame({ title, children, footer }: { title: string; children: React.ReactNode; footer: React.ReactNode }) {
+export function TeamSignInPage() {
+  const { slug = "" } = useParams();
+  const [brand, setBrand] = useState<PublicBrand | null>(null);
+  const [missing, setMissing] = useState(false);
+  useEffect(() => {
+    api<{ brand: PublicBrand }>(`/api/brand/${encodeURIComponent(slug)}`)
+      .then((result) => setBrand(result.brand))
+      .catch(() => setMissing(true));
+  }, [slug]);
+  if (missing) return <FullPage label="That team sign-in was not found." />;
+  if (!brand) return <FullPage label="Opening..." />;
+  return <LoginPage brand={brand} />;
+}
+
+function AuthFrame({
+  brand,
+  title,
+  children,
+  footer,
+}: {
+  brand: PublicBrand;
+  title: string;
+  children: React.ReactNode;
+  footer: React.ReactNode;
+}) {
   return (
-    <div className="grid min-h-screen lg:grid-cols-2">
-      <section className="bg-ink px-6 py-10 text-paper lg:px-12 lg:py-16">
-        <p className="text-xs uppercase tracking-[0.2em] text-paper/50">{BRAND_AGENCY}</p>
-        <h1 className="mt-6 max-w-md font-display text-5xl leading-tight">Retain the policies you already wrote.</h1>
+    <div className="grid min-h-screen lg:grid-cols-2" style={brandStyle(brand)}>
+      <section className="px-6 py-10 text-paper lg:px-12 lg:py-16" style={{ background: brand.primaryColor }}>
+        <div className="flex items-center gap-3">
+          {brand.logoUrl ? <img src={brand.logoUrl} alt="" className="h-12 w-12 rounded-full bg-paper object-cover" /> : null}
+          <div>
+            <p className="text-xs uppercase tracking-[0.2em] text-paper/60">{brand.agencyLabel}</p>
+            <p className="font-display text-3xl leading-none">{brand.appName}</p>
+          </div>
+        </div>
+        <h1 className="mt-8 max-w-md font-display text-5xl leading-tight">Keep the policies you already wrote.</h1>
         <p className="mt-4 max-w-md text-paper/75">
-          A $20 monthly desk for life insurance agents. See who is about to lapse, import carrier reports, and approve each follow-up text yourself.
+          A $20 monthly desk for each life insurance agent. See who is about to lapse, import carrier reports, and approve each follow-up text yourself.
         </p>
+        {brand.supportEmail || brand.supportPhone ? (
+          <p className="mt-6 text-sm text-paper/70">{[brand.supportEmail, brand.supportPhone].filter(Boolean).join(" · ")}</p>
+        ) : null}
+        {brand.poweredBy ? <p className="mt-8 text-xs text-paper/50">Powered by Retain</p> : null}
       </section>
       <section className="flex items-center px-6 py-10">
         <div className="mx-auto w-full max-w-md">

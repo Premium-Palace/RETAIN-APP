@@ -6,6 +6,7 @@ export function createSql(): Sql {
   const db = new DatabaseSync(":memory:");
   db.exec(readFileSync(new URL("../migrations/0001_init.sql", import.meta.url), "utf8"));
   db.exec(readFileSync(new URL("../migrations/0002_assistant.sql", import.meta.url), "utf8"));
+  db.exec(readFileSync(new URL("../migrations/0003_teams.sql", import.meta.url), "utf8"));
   return {
     async all<T>(query: string, params: unknown[] = []) {
       return db.prepare(query).all(...params) as T[];

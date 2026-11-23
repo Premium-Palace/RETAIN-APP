@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router";
 import { useAuth } from "../auth";
 import { Notice } from "../components/Shell";
 import { Button } from "../components/ui/button";
@@ -57,6 +58,13 @@ export function SettingsPage() {
         <h1 className="font-display text-4xl">Settings</h1>
         <p className="mt-2 text-sm text-muted">{source}</p>
       </header>
+      {agent?.teamRole === "manager" ? (
+        <p className="text-sm">
+          <Link to="/branding" className="font-medium text-teal-dark underline">Edit team branding</Link>
+        </p>
+      ) : agent?.teamRole === "agent" ? (
+        <p className="text-sm text-muted">You are on {agent.brand.agencyLabel}. A manager sets the branding. Your book stays private.</p>
+      ) : null}
       {error ? <Notice>{error}</Notice> : null}
       {info ? <Notice tone="ok">{info}</Notice> : null}
       <form

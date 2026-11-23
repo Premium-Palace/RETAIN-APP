@@ -1,6 +1,8 @@
 import { addDays, todayIso } from "../domain/values";
+import { DEMO_LOGO_BASE64, DEMO_LOGO_MIME } from "./demo-logo";
 import { hashPassword } from "./passwords";
 import { createPolicy, getAgentByEmail, insertAgent, type PolicyInput } from "./repo";
+import { getMembership, getTeamBySlug } from "./teams";
 import type { Sql } from "./sql";
 
 export const DEMO_PASSWORD = "DemoPass123!";
@@ -361,8 +363,50 @@ export async function seedDemo(sql: Sql, now = new Date()): Promise<{ created: b
     });
   }
   await seedBookForAgent(sql, agent.id, now);
+  await ensureDemoTeam(sql, now);
   if (!existing) await sql.run("INSERT INTO app_flags (key, value) VALUES ('seed_v1', ?)", [stamp]);
   return { created: !existing };
+}
+
+export async function ensureDemoTeam(sql: Sql, now = new Date()): Promise<void> {
+  const stamp = now.toISOString();
+  const casey = await getAgentByEmail(sql, DEMO_AGENT_EMAIL);
+  const jordan = await getAgentByEmail(sql, LOCKED_AGENT_EMAIL);
+  if (!casey || !jordan) return;
+  let team = await getTeamBySlug(sql, "premium-palace");
+  if (!team) {
+    const id = crypto.randomUUID();
+    await sql.run(
+      `INSERT INTO teams (
+        id, name, slug, app_name, agency_label, logo_mime, logo_data, primary_color, accent_color,
+        support_email, support_phone, powered_by, created_at, updated_at
+      ) VALUES (?, 'Premium Palace', 'premium-palace', 'Palace Desk', 'Premium Palace', ?, ?, '#1b3a4b', '#0e6e68', 'desk@premiumpalace.example', '+1 555-010-0140', 1, ?, ?)`,
+      [id, DEMO_LOGO_MIME, DEMO_LOGO_BASE64, stamp, stamp],
+    );
+    team = await getTeamBySlug(sql, "premium-palace");
+  } else if (!team.logo_data) {
+    await sql.run(
+      `UPDATE teams SET app_name = 'Palace Desk', agency_label = 'Premium Palace', logo_mime = ?, logo_data = ?,
+        primary_color = '#1b3a4b', accent_color = '#0e6e68', support_email = 'desk@premiumpalace.example',
+        support_phone = '+1 555-010-0140', powered_by = 1, updated_at = ? WHERE id = ?`,
+      [DEMO_LOGO_MIME, DEMO_LOGO_BASE64, stamp, team.id],
+    );
+  }
+  if (!team) return;
+  if (!(await getMembership(sql, casey.id))) {
+    await sql.run("INSERT INTO team_members (team_id, agent_id, role, created_at) VALUES (?, ?, 'manager', ?)", [
+      team.id,
+      casey.id,
+      stamp,
+    ]);
+  }
+  if (!(await getMembership(sql, jordan.id))) {
+    await sql.run("INSERT INTO team_members (team_id, agent_id, role, created_at) VALUES (?, ?, 'agent', ?)", [
+      team.id,
+      jordan.id,
+      stamp,
+    ]);
+  }
 }
 
 export async function seedBookForAgent(sql: Sql, agentId: string, now = new Date()): Promise<number> {

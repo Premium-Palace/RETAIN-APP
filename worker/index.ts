@@ -47,7 +47,22 @@ import {
   type PolicyInput,
 } from "../src/server/repo";
 import { seedBookForAgent, seedDemo } from "../src/server/seed";
-import { ASSISTANT_SQL, MIGRATION_SQL } from "../src/server/schema";
+import { ASSISTANT_SQL, MIGRATION_SQL, TEAMS_SQL } from "../src/server/schema";
+import {
+  clearTeamLogo,
+  createInvite,
+  createTeam,
+  joinTeam,
+  logoForSlug,
+  manifestFor,
+  presentationExtras,
+  publicBrandForSlug,
+  removeMember,
+  setTeamLogo,
+  teamOverview,
+  updateTeamBrand,
+} from "../src/server/teams";
+import { defaultBrand } from "../src/domain/brand";
 import { fromD1, type Sql } from "../src/server/sql";
 
 type AppVars = { Bindings: Env; Variables: { agent: AgentRow; sql: Sql } };
@@ -127,6 +142,8 @@ app.post("/api/auth/signup", async (c) => {
     trialEndsAt: trialEnds,
     now: now.toISOString(),
   });
+  const inviteCode = String(body.inviteCode ?? "").trim();
+  if (inviteCode) await joinTeam(sql, agent.id, inviteCode, now.toISOString());
   await startSession(c, agent.id);
   return c.json({ agent: await presentAgent(c, agent) });
 });
@@ -153,8 +170,37 @@ app.post("/api/auth/logout", async (c) => {
 
 app.get("/api/me", async (c) => {
   const agent = await currentAgent(c);
-  if (!agent) return c.json({ agent: null });
+  if (!agent) return c.json({ agent: null, brand: defaultBrand() });
   return c.json({ agent: await presentAgent(c, agent), access: accessFor(agent) });
+});
+
+app.get("/api/manifest.webmanifest", async (c) => {
+  const slug = new URL(c.req.url).searchParams.get("slug");
+  const agent = await currentAgent(c);
+  const brand = agent
+    ? (await presentationExtras(c.get("sql"), agent.id)).brand
+    : slug
+      ? await publicBrandForSlug(c.get("sql"), slug)
+      : undefined;
+  return c.body(JSON.stringify(manifestFor(brand ?? defaultBrand())), 200, {
+    "Content-Type": "application/manifest+json",
+    "Cache-Control": "private, max-age=60",
+  });
+});
+
+app.get("/api/brand/:slug/logo", async (c) => {
+  const logo = await logoForSlug(c.get("sql"), c.req.param("slug"));
+  if (!logo) return c.body(null, 404);
+  const binary = atob(logo.base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  return c.body(bytes, 200, { "Content-Type": logo.mime, "Cache-Control": "public, max-age=300" });
+});
+
+app.get("/api/brand/:slug", async (c) => {
+  const brand = await publicBrandForSlug(c.get("sql"), c.req.param("slug"));
+  if (!brand) throw new HttpError("That team sign-in was not found.", 404);
+  return c.json({ brand });
 });
 
 const requireAccess: MiddlewareHandler<AppVars> = async (c, next) => {
@@ -241,6 +287,8 @@ authed.use("/messages/*", requireAccess);
 authed.use("/alerts", requireAccess);
 authed.use("/assistant", requireAccess);
 authed.use("/assistant/*", requireAccess);
+authed.use("/team", requireAccess);
+authed.use("/team/*", requireAccess);
 
 authed.get("/kpis", async (c) => {
   const rows = await c.get("sql").all<{ status: string; potential_lapse: number }>(
@@ -354,13 +402,7 @@ authed.post("/messages/draft", async (c) => {
     baseUrl: config.llmBaseUrl,
     kind: draftKindForStatus(policy.status),
     tone,
-    facts: {
-      firstName: firstName(policy.client_name),
-      agentName: agent.name,
-      carrier: policy.carrier,
-      phone: agent.phone || "me",
-      graceDate: policy.grace_end ? formatDate(policy.grace_end) : "",
-    },
+      facts: await messageFacts(c, policy, agent),
   });
   const message = await insertMessage(
     c.get("sql"),
@@ -500,13 +542,7 @@ authed.post("/assistant/actions/:id/confirm", async (c) => {
         baseUrl: config.llmBaseUrl,
         kind: draftKindForStatus(policy.status),
         tone,
-        facts: {
-          firstName: firstName(policy.client_name),
-          agentName: draftAgent.name,
-          carrier: policy.carrier,
-          phone: draftAgent.phone || "me",
-          graceDate: policy.grace_end ? formatDate(policy.grace_end) : "",
-        },
+    facts: await messageFacts(c, policy, draftAgent),
       }),
   });
   return c.json(result);
@@ -569,6 +605,55 @@ authed.patch("/settings", async (c) => {
   );
   const saved = await getAgent(c.get("sql"), agent.id);
   return c.json({ agent: saved ? await presentAgent(c, saved) : null });
+});
+
+authed.get("/team", async (c) => c.json(await teamOverview(c.get("sql"), c.get("agent").id)));
+
+authed.post("/team", async (c) => {
+  const body = await readJson(c);
+  const overview = await createTeam(c.get("sql"), c.get("agent").id, String(body.name ?? ""), new Date().toISOString());
+  return c.json(overview, 201);
+});
+
+authed.patch("/team/brand", async (c) => {
+  const body = await readJson(c);
+  const extras = await presentationExtras(c.get("sql"), c.get("agent").id);
+  const teamId = typeof body.teamId === "string" && body.teamId ? body.teamId : extras.teamId;
+  if (!teamId) throw new HttpError("Create a team first.", 400);
+  return c.json(await updateTeamBrand(c.get("sql"), c.get("agent").id, teamId, body, new Date().toISOString()));
+});
+
+authed.post("/team/logo", async (c) => {
+  const body = await readJson(c);
+  const extras = await presentationExtras(c.get("sql"), c.get("agent").id);
+  const teamId = typeof body.teamId === "string" && body.teamId ? body.teamId : extras.teamId;
+  if (!teamId) throw new HttpError("Create a team first.", 400);
+  let bytes: Uint8Array;
+  try {
+    bytes = decodeBase64(String(body.base64 ?? ""));
+  } catch {
+    throw new HttpError("Logo must be a PNG, JPG, or WebP file.", 400);
+  }
+  return c.json(await setTeamLogo(c.get("sql"), c.get("agent").id, teamId, bytes, String(body.mime ?? ""), new Date().toISOString()));
+});
+
+authed.delete("/team/logo", async (c) => {
+  const extras = await presentationExtras(c.get("sql"), c.get("agent").id);
+  if (!extras.teamId) throw new HttpError("Create a team first.", 400);
+  return c.json(await clearTeamLogo(c.get("sql"), c.get("agent").id, extras.teamId, new Date().toISOString()));
+});
+
+authed.post("/team/invites", async (c) => {
+  return c.json(await createInvite(c.get("sql"), c.get("agent").id, new Date().toISOString()), 201);
+});
+
+authed.post("/team/join", async (c) => {
+  const body = await readJson(c);
+  return c.json(await joinTeam(c.get("sql"), c.get("agent").id, String(body.code ?? ""), new Date().toISOString()));
+});
+
+authed.delete("/team/members/:agentId", async (c) => {
+  return c.json(await removeMember(c.get("sql"), c.get("agent").id, c.req.param("agentId")));
 });
 
 authed.post("/dev/seed-book", async (c) => {
@@ -677,6 +762,8 @@ async function ensureSchema(env: Env) {
     "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'assistant_threads'",
   ).first();
   if (!assistant) await runSql(env, ASSISTANT_SQL);
+  const teams = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'teams'").first();
+  if (!teams) await runSql(env, TEAMS_SQL);
 }
 
 async function runSql(env: Env, script: string) {
@@ -736,10 +823,38 @@ async function startSession(c: { env: Env; req: { url: string }; header: (name: 
 
 async function presentAgent(c: { env: Env; req: { url: string } }, agent: AgentRow) {
   const creds = await twilioForAgent(agent, readConfig(c.env, c.req.url));
+  const extras = await presentationExtras(fromD1(c.env.DB), agent.id);
   return {
     ...toAgentJson(agent, { twilioReady: Boolean(creds), twilioSource: creds?.source ?? "none" }),
     access: accessFor(agent),
+    brand: extras.brand,
+    teamRole: extras.teamRole,
+    teamId: extras.teamId,
   };
+}
+
+async function messageFacts(
+  c: { get: (key: "sql") => Sql },
+  policy: { client_name: string; carrier: string; grace_end: string | null },
+  agent: AgentRow,
+) {
+  const brand = (await presentationExtras(c.get("sql"), agent.id)).brand;
+  return {
+    firstName: firstName(policy.client_name),
+    agentName: agent.name,
+    agencyName: brand.agencyLabel,
+    carrier: policy.carrier,
+    phone: agent.phone || "me",
+    graceDate: policy.grace_end ? formatDate(policy.grace_end) : "",
+  };
+}
+
+function decodeBase64(value: string): Uint8Array {
+  const cleaned = value.replace(/^data:[^,]*,/, "").replace(/\s/g, "");
+  const binary = atob(cleaned);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  return bytes;
 }
 
 async function twilioForAgent(agent: AgentRow, config: ReturnType<typeof readConfig>) {

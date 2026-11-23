@@ -1,3 +1,7 @@
+import type { PublicBrand } from "../domain/brand";
+
+export type Brand = PublicBrand;
+
 export type Agent = {
   id: string;
   email: string;
@@ -11,6 +15,9 @@ export type Agent = {
   twilioReady: boolean;
   twilioSource: string;
   access: boolean;
+  brand: Brand;
+  teamRole: "manager" | "agent" | null;
+  teamId: string | null;
 };
 
 export type PublicConfig = {
