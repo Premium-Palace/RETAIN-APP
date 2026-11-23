@@ -196,6 +196,69 @@ export async function listRecruits(sql: Sql, actorId: string) {
 
 export async function saveRecruit(sql: Sql, actorId: string, input: { id?: string; name: string; email?: string; phone?: string; city?: string; state?: string; stage: string; compLevel?: number; examDate?: string }, now: string) {
   await assertManager(sql, actorId);
+  return writeRecruit(sql, actorId, input, now);
+}
+
+export async function saveOwnRecruit(sql: Sql, actorId: string, input: { id?: string; name: string; email?: string; phone?: string; city?: string; state?: string; stage: string; compLevel?: number; examDate?: string }, now: string) {
+  return writeRecruit(sql, actorId, input, now);
+}
+
+export async function pipelineDesk(sql: Sql, actorId: string, fullTree: boolean) {
+  const member = await getMembership(sql, actorId);
+  const self = await sql.get<Person>("SELECT a.id, a.name, a.email, '' AS team_id, 'agent' AS role, a.comp_level, a.monthly_goal, NULL AS parent_team_id FROM agents a WHERE a.id = ?", [actorId]);
+  if (!self) throw new HttpError("That account was not found.", 404);
+  const teams = await sql.all<{ id: string; name: string; parent_team_id: string | null }>("SELECT id, name, parent_team_id FROM teams");
+  const teamIds = !member ? [] : fullTree ? await descendantTeamIds(sql, member.team_id) : teams.filter((team) => team.parent_team_id === member.team_id).map((team) => team.id);
+  let people = await peopleOnTeams(sql, teamIds);
+  if (!fullTree) people = people.filter((person) => person.team_id !== member?.team_id);
+  if (!people.some((person) => person.id === actorId)) {
+    people.unshift({
+      ...self,
+      team_id: member?.team_id ?? "",
+      role: member?.role ?? "agent",
+      parent_team_id: member?.team.parent_team_id ?? null,
+      team_name: teams.find((team) => team.id === member?.team_id)?.name ?? "",
+    });
+  }
+  const visible = people.map((person) => ({ ...person, viewOnly: person.id !== actorId }));
+  const ownerIds = fullTree ? visible.map((person) => person.id) : [actorId];
+  const recruits = await recruitsOwnedBy(sql, ownerIds);
+  const hierarchy = hierarchyFor(actorId, member?.team_id ?? "", visible, teams, fullTree);
+  const deals = await policiesFor(sql, visible.map((person) => person.id));
+  return {
+    scope: fullTree ? ("full" as const) : ("direct" as const),
+    dashboard: {
+      recruits: recruits.length,
+      downline: visible.filter((person) => person.id !== actorId).length,
+      stages: RECRUIT_STAGES.map((stage) => ({ stage, count: recruits.filter((recruit) => recruit.stage === stage).length })),
+    },
+    recruits,
+    agents: visible.map((person) => ({
+      id: person.id,
+      name: person.name,
+      email: person.email,
+      role: person.role,
+      teamName: person.team_name,
+      compLevel: person.comp_level,
+      viewOnly: person.viewOnly,
+    })),
+    hierarchy,
+    policies: deals.map((row) => ({
+      id: row.id,
+      agentId: row.agent_id,
+      agentName: visible.find((person) => person.id === row.agent_id)?.name ?? "",
+      viewOnly: row.agent_id !== actorId,
+      clientName: row.client_name,
+      annualPremium: Number(row.annual_premium || 0),
+      carrier: row.carrier,
+      product: row.product,
+      policyNumber: row.policy_number,
+      pipeline: row.pipeline_status || row.status,
+    })),
+  };
+}
+
+async function writeRecruit(sql: Sql, actorId: string, input: { id?: string; name: string; email?: string; phone?: string; city?: string; state?: string; stage: string; compLevel?: number; examDate?: string }, now: string) {
   if (!RECRUIT_STAGES.includes(input.stage as (typeof RECRUIT_STAGES)[number])) throw new HttpError("Pick a recruiting stage.", 400);
   const name = input.name.trim();
   if (!name) throw new HttpError("Enter the recruit's name.", 400);
@@ -221,6 +284,62 @@ export async function saveRecruit(sql: Sql, actorId: string, input: { id?: strin
   return id;
 }
 
+type ScopedPerson = Person & { team_name: string };
+
+async function peopleOnTeams(sql: Sql, teamIds: string[]) {
+  if (!teamIds.length) return [];
+  return sql.all<ScopedPerson>(
+    `SELECT a.id, a.name, a.email, m.team_id, m.role, a.comp_level, a.monthly_goal, t.parent_team_id, t.name AS team_name
+     FROM team_members m JOIN agents a ON a.id = m.agent_id JOIN teams t ON t.id = m.team_id
+     WHERE m.team_id IN (${teamIds.map(() => "?").join(", ")})`,
+    teamIds,
+  );
+}
+
+async function recruitsOwnedBy(sql: Sql, ownerIds: string[]) {
+  if (!ownerIds.length) return [];
+  const rows = await sql.all<Recruit>(
+    `SELECT * FROM recruits WHERE owner_agent_id IN (${ownerIds.map(() => "?").join(", ")}) ORDER BY name`,
+    ownerIds,
+  );
+  const steps = await sql.all<{ recruit_id: string; title: string; done_at: string | null }>("SELECT recruit_id, title, done_at FROM recruit_steps");
+  return rows.map((row) => ({
+    ...presentRecruit(row),
+    ownerAgentId: row.owner_agent_id,
+    steps: STEPS.map((title) => ({ title, done: Boolean(steps.find((step) => step.recruit_id === row.id && step.title === title && step.done_at)) })),
+    progress: steps.filter((step) => step.recruit_id === row.id && step.done_at).length / STEPS.length,
+  }));
+}
+
+type HierarchyNode = { id: string; name: string; role: string; depth: number; children: HierarchyNode[] };
+
+function hierarchyFor(actorId: string, teamId: string, people: ScopedPerson[], teams: { id: string; parent_team_id: string | null }[], fullTree: boolean): HierarchyNode {
+  const actor = people.find((person) => person.id === actorId);
+  const walk = (parentTeamId: string, depth: number): HierarchyNode[] => {
+    if (!parentTeamId || depth > (fullTree ? 12 : 1)) return [];
+    const nodes: HierarchyNode[] = [];
+    for (const team of teams.filter((item) => item.parent_team_id === parentTeamId)) {
+      for (const person of people.filter((item) => item.team_id === team.id)) {
+        nodes.push({
+          id: person.id,
+          name: person.name,
+          role: person.role,
+          depth,
+          children: person.role === "manager" ? walk(team.id, depth + 1) : [],
+        });
+      }
+    }
+    return nodes;
+  };
+  return {
+    id: actor?.id ?? actorId,
+    name: actor?.name ?? "",
+    role: actor?.role ?? "agent",
+    depth: 0,
+    children: walk(teamId, 1),
+  };
+}
+
 async function assertManager(sql: Sql, actorId: string) {
   const member = await getMembership(sql, actorId);
   if (!member || member.role !== "manager") throw new HttpError("Agency HQ is for managers.", 403);
@@ -228,7 +347,7 @@ async function assertManager(sql: Sql, actorId: string) {
 
 type Deal = { id: string; agent_id: string; client_name: string; phone: string; carrier: string; product: string; policy_number: string; pipeline_status: string; status: string; sold_date: string | null; effective_date: string | null; annual_premium: number | null; created_at: string; potential_lapse: number };
 type Kpi = { agent_id: string; day: string; dials: number; answers: number; presentations: number; appointments: number; lead_spend: number; deposits: number };
-type Recruit = { id: string; name: string; email: string; phone: string; city: string; state: string; stage: string; comp_level: number; exam_date: string | null; stage_changed_at: string };
+type Recruit = { id: string; owner_agent_id: string; name: string; email: string; phone: string; city: string; state: string; stage: string; comp_level: number; exam_date: string | null; stage_changed_at: string };
 
 async function policiesFor(sql: Sql, ids: string[]) {
   if (!ids.length) return [];

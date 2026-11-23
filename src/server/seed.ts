@@ -4,7 +4,7 @@ import { phoneDigits, addDays, todayIso } from "../domain/values";
 import { DEMO_LOGO_BASE64, DEMO_LOGO_MIME } from "./demo-logo";
 import { hashPassword } from "./passwords";
 import { createPolicy, getAgentByEmail, insertAgent, type PolicyInput } from "./repo";
-import { getMembership, getTeamBySlug } from "./teams";
+import { createChildTeam, getMembership, getTeamBySlug, placeOnTeam } from "./teams";
 import type { Sql } from "./sql";
 
 export const DEMO_PASSWORD = "DemoPass123!";
@@ -368,6 +368,7 @@ export async function seedDemo(sql: Sql, now = new Date()): Promise<{ created: b
   await ensureDemoTeam(sql, now);
   await seedPortal(sql, now);
   await seedRecruits(sql, now);
+  await seedHierarchy(sql, now);
   if (!existing) await sql.run("INSERT INTO app_flags (key, value) VALUES ('seed_v1', ?)", [stamp]);
   return { created: !existing };
 }
@@ -577,4 +578,24 @@ export async function seedRecruits(sql: Sql, now = new Date()): Promise<void> {
     }
   }
   await sql.run("INSERT INTO app_flags (key, value) VALUES ('recruits_v1', ?)", [stamp]);
+}
+
+export async function seedHierarchy(sql: Sql, now = new Date()): Promise<void> {
+  const flag = await sql.get("SELECT key FROM app_flags WHERE key = 'hierarchy_v1'");
+  if (flag) return;
+  const casey = await getAgentByEmail(sql, DEMO_AGENT_EMAIL);
+  const avery = await getAgentByEmail(sql, "avery.lang@premiumpalace.example");
+  const blake = await getAgentByEmail(sql, "blake.nguyen@premiumpalace.example");
+  const palace = await getTeamBySlug(sql, "premium-palace");
+  if (!casey || !avery || !blake || !palace) return;
+  const stamp = now.toISOString();
+  const child = await createChildTeam(sql, avery.id, palace, "Avery Lang", stamp);
+  await placeOnTeam(sql, blake.id, child.id, "agent", stamp);
+  const recruitId = crypto.randomUUID();
+  await sql.run(
+    `INSERT INTO recruits (id, owner_agent_id, name, email, phone, city, state, stage, comp_level, exam_date, stage_changed_at, linked_agent_id, created_at, updated_at)
+     VALUES (?, ?, 'Helen Cho', 'helen@premiumpalace.example', '555-010-0188', 'Austin', 'TX', 'Studying', 55, NULL, ?, NULL, ?, ?)`,
+    [recruitId, avery.id, stamp, stamp, stamp],
+  );
+  await sql.run("INSERT INTO app_flags (key, value) VALUES ('hierarchy_v1', ?)", [stamp]);
 }
