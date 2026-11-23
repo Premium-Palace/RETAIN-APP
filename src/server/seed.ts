@@ -384,16 +384,21 @@ export async function ensureDemoTeam(sql: Sql, now = new Date()): Promise<void> 
       `INSERT INTO teams (
         id, name, slug, app_name, agency_label, logo_mime, logo_data, primary_color, accent_color,
         support_email, support_phone, powered_by, created_at, updated_at
-      ) VALUES (?, 'Premium Palace', 'premium-palace', 'Palace Desk', 'Premium Palace', ?, ?, '#1b3a4b', '#0e6e68', 'desk@premiumpalace.example', '+1 555-010-0140', 1, ?, ?)`,
+      ) VALUES (?, 'Premium Palace', 'premium-palace', 'Palace Desk', 'Premium Palace', ?, ?, '#0a0a0a', '#d4af37', 'desk@premiumpalace.example', '+1 555-010-0140', 1, ?, ?)`,
       [id, DEMO_LOGO_MIME, DEMO_LOGO_BASE64, stamp, stamp],
     );
     team = await getTeamBySlug(sql, "premium-palace");
   } else if (!team.logo_data) {
     await sql.run(
       `UPDATE teams SET app_name = 'Palace Desk', agency_label = 'Premium Palace', logo_mime = ?, logo_data = ?,
-        primary_color = '#1b3a4b', accent_color = '#0e6e68', support_email = 'desk@premiumpalace.example',
+        primary_color = '#0a0a0a', accent_color = '#d4af37', support_email = 'desk@premiumpalace.example',
         support_phone = '+1 555-010-0140', powered_by = 1, updated_at = ? WHERE id = ?`,
       [DEMO_LOGO_MIME, DEMO_LOGO_BASE64, stamp, team.id],
+    );
+  } else {
+    await sql.run(
+      "UPDATE teams SET app_name = 'Palace Desk', agency_label = 'Premium Palace', primary_color = '#0a0a0a', accent_color = '#d4af37', updated_at = ? WHERE id = ?",
+      [stamp, team.id],
     );
   }
   if (!team) return;

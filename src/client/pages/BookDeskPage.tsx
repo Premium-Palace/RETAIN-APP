@@ -97,7 +97,7 @@ export function BookDeskPage() {
       <div className="flex flex-wrap gap-2">
         <Pill active={pipeline === ""} onClick={() => setPipeline("")}>All policies</Pill>
         <Pill active={pipeline === "underwriting"} onClick={() => setPipeline("underwriting")}>Underwriting</Pill>
-        <Pill active={pipeline === "approved"} onClick={() => setPipeline("approved")}>Approved & pending <span className="ml-1 rounded-full bg-teal px-1.5 text-xs text-white">{counts.approved}</span></Pill>
+        <Pill active={pipeline === "approved"} onClick={() => setPipeline("approved")}>Approved & pending <span className="ml-1 rounded-full bg-teal px-1.5 text-xs text-[color:var(--color-on-accent,#0a0a0a)]">{counts.approved}</span></Pill>
         <Pill active={pipeline === "issued"} onClick={() => setPipeline("issued")}>Fully issued</Pill>
       </div>
       <div className="flex flex-wrap items-end gap-3">
@@ -199,7 +199,7 @@ function EditDeal({ deal, onClose, onSaved }: { deal: Deal | null; onClose: () =
 }
 
 function Pill({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
-  return <button type="button" onClick={onClick} className={`rounded-full px-3 py-1.5 text-sm ${active ? "bg-teal text-white" : "border border-line bg-card"}`}>{children}</button>;
+  return <button type="button" onClick={onClick} className={`rounded-full px-3 py-1.5 text-sm ${active ? "bg-teal text-[color:var(--color-on-accent,#0a0a0a)]" : "border border-line bg-card"}`}>{children}</button>;
 }
 
 function StatusBadge({ status }: { status: string }) {

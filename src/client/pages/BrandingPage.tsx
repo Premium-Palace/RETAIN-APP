@@ -272,18 +272,18 @@ export function BrandingPage() {
 function BrandPreview({ brand }: { brand: Brand }) {
   return (
     <aside className="h-fit overflow-hidden rounded-2xl border border-line shadow-sm" style={brandStyle(brand)}>
-      <div className="p-5 text-paper" style={{ background: brand.primaryColor }}>
-        <p className="text-xs uppercase tracking-[0.2em] text-paper/60">{brand.agencyLabel}</p>
+      <div className="p-5 text-[#f5f5f5]" style={{ background: brand.primaryColor }}>
+        <p className="text-xs uppercase tracking-[0.2em] text-[#f5f5f5]/60">{brand.agencyLabel}</p>
         <p className="mt-2 flex items-center gap-2 font-display text-3xl">
           {brand.logoUrl ? <img src={brand.logoUrl} alt="" className="h-10 w-10 rounded-full bg-paper object-cover" /> : null}
           {brand.appName}
         </p>
-        <p className="mt-3 text-sm text-paper/75">Keep the policies you already wrote.</p>
-        {brand.poweredBy ? <p className="mt-6 text-xs text-paper/50">Powered by Retain</p> : null}
+        <p className="mt-3 text-sm text-[#f5f5f5]/75">Keep the policies you already wrote.</p>
+        {brand.poweredBy ? <p className="mt-6 text-xs text-[#f5f5f5]/50">Powered by Retain</p> : null}
       </div>
       <div className="space-y-3 bg-card p-5">
         <p className="text-xs uppercase tracking-wide text-muted">Live preview</p>
-        <button type="button" className="rounded-lg px-4 py-2 text-sm text-white" style={{ background: brand.accentColor }}>
+        <button type="button" className="rounded-lg px-4 py-2 text-sm text-[#0a0a0a]" style={{ background: brand.accentColor }}>
           Accent button
         </button>
         {brand.supportEmail || brand.supportPhone ? (

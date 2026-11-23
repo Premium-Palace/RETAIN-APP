@@ -105,7 +105,7 @@ export function CarriersPage() {
             {carrier.notes && carrier.notes !== "Verify this portal address before you use it." ? <p className="text-sm">{carrier.notes}</p> : null}
             {carrier.verify ? <p className="text-xs text-muted">{carrier.verify}</p> : null}
             <div className="flex flex-wrap gap-2">
-              {carrier.portalUrl ? <a className="inline-flex h-9 items-center rounded-lg bg-teal px-3 text-sm text-white" href={carrier.portalUrl} target="_blank" rel="noreferrer">Open portal</a> : null}
+              {carrier.portalUrl ? <a className="inline-flex h-9 items-center rounded-lg bg-teal px-3 text-sm text-[color:var(--color-on-accent,#0a0a0a)]" href={carrier.portalUrl} target="_blank" rel="noreferrer">Open portal</a> : null}
               <Link className="inline-flex h-9 items-center rounded-lg border border-line px-3 text-sm" to={`/import?carrier=${carrier.id}`}>Import report</Link>
               <Button type="button" variant="outline" size="sm" onClick={() => { setEditing(carrier.id); setDraft({ name: carrier.name, writingNumber: carrier.writingNumber, appointmentStatus: carrier.appointmentStatus, portalUrl: carrier.portalUrl, notes: carrier.notes }); }}>Edit</Button>
               <Button type="button" variant="outline" size="sm" onClick={() => void remove(carrier.id).catch((caught) => setError(caught instanceof ApiError ? caught.message : "Could not remove that carrier."))}>Remove</Button>

@@ -34,7 +34,7 @@ export function CrmPage() {
       {error ? <Notice>{error}</Notice> : null}
       <div className="flex gap-2">
         {[["tasks", "Tasks & Calendar"], ["pipeline", "Pipeline"], ["clients", "Clients"]].map(([id, label]) => (
-          <button key={id} type="button" className={`rounded-full px-3 py-1 text-sm ${tab === id ? "bg-teal text-white" : "border border-line"}`} onClick={() => setTab(id)}>{label}</button>
+          <button key={id} type="button" className={`rounded-full px-3 py-1 text-sm ${tab === id ? "bg-teal text-[color:var(--color-on-accent,#0a0a0a)]" : "border border-line"}`} onClick={() => setTab(id)}>{label}</button>
         ))}
       </div>
       {tab === "tasks" ? (
@@ -116,8 +116,8 @@ export function LicensingPage() {
       <h1 className="font-display text-4xl">Licensing Center</h1>
       <p className="text-sm text-muted">Please verify every fee before you rely on it. Last verified dates are on each row. NIPR adds a $5.60 transaction fee on top of the state fee.</p>
       <div className="flex gap-2">
-        <button type="button" className={`rounded-full px-3 py-1 text-sm ${tab === "resident" ? "bg-teal text-white" : "border border-line"}`} onClick={() => setTab("resident")}>Initial resident license</button>
-        <button type="button" className={`rounded-full px-3 py-1 text-sm ${tab === "non" ? "bg-teal text-white" : "border border-line"}`} onClick={() => setTab("non")}>Non-resident license</button>
+        <button type="button" className={`rounded-full px-3 py-1 text-sm ${tab === "resident" ? "bg-teal text-[color:var(--color-on-accent,#0a0a0a)]" : "border border-line"}`} onClick={() => setTab("resident")}>Initial resident license</button>
+        <button type="button" className={`rounded-full px-3 py-1 text-sm ${tab === "non" ? "bg-teal text-[color:var(--color-on-accent,#0a0a0a)]" : "border border-line"}`} onClick={() => setTab("non")}>Non-resident license</button>
       </div>
       {tab === "non" ? (
         <ol className="list-decimal space-y-2 pl-5 text-sm">
@@ -201,7 +201,7 @@ export function WorksheetPage() {
         <h2 className="sm:col-span-2 font-display text-2xl">6. Vitals</h2>
         <Input placeholder="Age" value={form.age} onChange={(event) => setForm({ ...form, age: event.target.value })} />
         <h2 className="sm:col-span-2 font-display text-2xl">9. Always ask about</h2>
-        <div className="sm:col-span-2 flex flex-wrap gap-2">{chips.map((chip) => <button type="button" key={chip} className={`rounded-full px-3 py-1 text-sm ${picked.includes(chip) ? "bg-teal text-white" : "border border-line"}`} onClick={() => setPicked((current) => current.includes(chip) ? current.filter((item) => item !== chip) : [...current, chip])}>{chip}</button>)}</div>
+        <div className="sm:col-span-2 flex flex-wrap gap-2">{chips.map((chip) => <button type="button" key={chip} className={`rounded-full px-3 py-1 text-sm ${picked.includes(chip) ? "bg-teal text-[color:var(--color-on-accent,#0a0a0a)]" : "border border-line"}`} onClick={() => setPicked((current) => current.includes(chip) ? current.filter((item) => item !== chip) : [...current, chip])}>{chip}</button>)}</div>
         <h2 className="sm:col-span-2 font-display text-2xl">10. Why</h2>
         <Input className="sm:col-span-2" placeholder="Why coverage matters" value={form.why} onChange={(event) => setForm({ ...form, why: event.target.value })} />
       </section>

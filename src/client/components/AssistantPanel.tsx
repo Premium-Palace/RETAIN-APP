@@ -236,7 +236,7 @@ export function AssistantPanel() {
         <button
           type="button"
           onClick={() => setOpen(true)}
-          className="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] right-4 z-40 flex items-center gap-2 rounded-full bg-teal px-4 py-3 text-sm font-medium text-white shadow-lg hover:bg-teal-dark md:bottom-6 md:right-6"
+          className="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] right-4 z-40 flex items-center gap-2 rounded-full bg-teal px-4 py-3 text-sm font-medium text-[color:var(--color-on-accent,#0a0a0a)] shadow-lg hover:bg-teal-dark md:bottom-6 md:right-6"
           aria-label={`Open ${appName} assistant`}
         >
           <Sparkles className="h-4 w-4" />

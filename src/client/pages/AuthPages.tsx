@@ -167,22 +167,22 @@ function AuthFrame({
 }) {
   return (
     <div className="grid min-h-screen lg:grid-cols-2" style={brandStyle(brand)}>
-      <section className="px-6 py-10 text-paper lg:px-12 lg:py-16" style={{ background: brand.primaryColor }}>
+      <section className="px-6 py-10 text-[#f5f5f5] lg:px-12 lg:py-16" style={{ background: brand.primaryColor }}>
         <div className="flex items-center gap-3">
           {brand.logoUrl ? <img src={brand.logoUrl} alt="" className="h-12 w-12 rounded-full bg-paper object-cover" /> : null}
           <div>
-            <p className="text-xs uppercase tracking-[0.2em] text-paper/60">{brand.agencyLabel}</p>
+            <p className="text-xs uppercase tracking-[0.2em] text-[#f5f5f5]/60">{brand.agencyLabel}</p>
             <p className="font-display text-3xl leading-none">{brand.appName}</p>
           </div>
         </div>
         <h1 className="mt-8 max-w-md font-display text-5xl leading-tight">Keep the policies you already wrote.</h1>
-        <p className="mt-4 max-w-md text-paper/75">
+        <p className="mt-4 max-w-md text-[#f5f5f5]/75">
           A $20 monthly desk for each life insurance agent. See who is about to lapse, import carrier reports, and approve each follow-up text yourself.
         </p>
         {brand.supportEmail || brand.supportPhone ? (
-          <p className="mt-6 text-sm text-paper/70">{[brand.supportEmail, brand.supportPhone].filter(Boolean).join(" · ")}</p>
+          <p className="mt-6 text-sm text-[#f5f5f5]/70">{[brand.supportEmail, brand.supportPhone].filter(Boolean).join(" · ")}</p>
         ) : null}
-        {brand.poweredBy ? <p className="mt-8 text-xs text-paper/50">Powered by Retain</p> : null}
+        {brand.poweredBy ? <p className="mt-8 text-xs text-[#f5f5f5]/50">Powered by Retain</p> : null}
       </section>
       <section className="flex items-center px-6 py-10">
         <div className="mx-auto w-full max-w-md">

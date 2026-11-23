@@ -63,8 +63,8 @@ export function AgencyPage() {
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="font-display text-4xl">Agency HQ</h1>
         <div className="flex gap-2">
-          <button type="button" className={`rounded-full px-3 py-1 text-sm ${mode === "performance" ? "bg-teal text-white" : "border border-line"}`} onClick={() => { setMode("performance"); setTab("summary"); }}>Performance</button>
-          <button type="button" className={`rounded-full px-3 py-1 text-sm ${mode === "building" ? "bg-teal text-white" : "border border-line"}`} onClick={() => { setMode("building"); setTab("dashboard"); }}>Building</button>
+          <button type="button" className={`rounded-full px-3 py-1 text-sm ${mode === "performance" ? "bg-teal text-[color:var(--color-on-accent,#0a0a0a)]" : "border border-line"}`} onClick={() => { setMode("performance"); setTab("summary"); }}>Performance</button>
+          <button type="button" className={`rounded-full px-3 py-1 text-sm ${mode === "building" ? "bg-teal text-[color:var(--color-on-accent,#0a0a0a)]" : "border border-line"}`} onClick={() => { setMode("building"); setTab("dashboard"); }}>Building</button>
         </div>
       </header>
       {error ? <Notice>{error}</Notice> : null}
@@ -82,7 +82,7 @@ export function AgencyPage() {
         </div>
       )}
       {mode === "performance" && tab !== "eod" ? (
-        <div className="flex flex-wrap gap-2">{frames.map((item) => <button key={item} type="button" className={`rounded-full px-2 py-1 text-xs uppercase ${frame === item ? "bg-teal text-white" : "border border-line"}`} onClick={() => setFrame(item)}>{item}</button>)}</div>
+        <div className="flex flex-wrap gap-2">{frames.map((item) => <button key={item} type="button" className={`rounded-full px-2 py-1 text-xs uppercase ${frame === item ? "bg-teal text-[color:var(--color-on-accent,#0a0a0a)]" : "border border-line"}`} onClick={() => setFrame(item)}>{item}</button>)}</div>
       ) : null}
       {mode === "performance" && tab === "summary" && summary ? (
         <div className="space-y-4">

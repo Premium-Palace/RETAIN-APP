@@ -6,7 +6,7 @@ export function Checkbox({ className, ...props }: React.ComponentProps<typeof Ch
   return (
     <CheckboxPrimitive.Root
       className={cn(
-        "peer h-5 w-5 shrink-0 rounded border border-line bg-card text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:border-teal data-[state=checked]:bg-teal",
+        "peer h-5 w-5 shrink-0 rounded border border-line bg-card text-[color:var(--color-on-accent,#0a0a0a)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:border-teal data-[state=checked]:bg-teal",
         className,
       )}
       {...props}

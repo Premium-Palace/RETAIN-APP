@@ -1,5 +1,5 @@
 import { useEffect, type CSSProperties } from "react";
-import type { PublicBrand } from "../../domain/brand";
+import { ON_ACCENT, contrastRatio, type PublicBrand } from "../../domain/brand";
 
 export function useDocumentBrand(brand: PublicBrand | null | undefined) {
   useEffect(() => {
@@ -15,10 +15,13 @@ export function useDocumentBrand(brand: PublicBrand | null | undefined) {
   }, [brand]);
 }
 
-export function brandStyle(brand: PublicBrand): CSSProperties {
+export function brandStyle(brand: PublicBrand, theme: "light" | "dark" | "ocean" = "dark"): CSSProperties {
+  if (theme === "ocean") return {};
+  const onAccent = contrastRatio(ON_ACCENT, brand.accentColor) >= 4.5 ? ON_ACCENT : "#ffffff";
   return {
     ["--color-teal" as string]: brand.accentColor,
-    ["--color-teal-dark" as string]: shade(brand.accentColor, 0.82),
+    ["--color-teal-dark" as string]: shade(brand.accentColor, 0.85),
+    ["--color-on-accent" as string]: onAccent,
   };
 }
 

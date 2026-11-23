@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { validateBrandInput, validateLogo } from "../src/domain/brand";
+import { DEFAULT_ACCENT, DEFAULT_AGENCY_LABEL, DEFAULT_APP_NAME, DEFAULT_PRIMARY, ON_ACCENT, contrastRatio, defaultBrand, validateBrandInput, validateLogo } from "../src/domain/brand";
 import { fillTemplate } from "../src/domain/messaging";
 import { DEMO_LOGO_BASE64 } from "../src/server/demo-logo";
 import { createPolicy, insertAgent } from "../src/server/repo";
@@ -34,6 +34,21 @@ const valid = {
 };
 
 describe("brand input", () => {
+  it("uses a black and gold Palace Desk default with readable gold text", () => {
+    expect(defaultBrand()).toMatchObject({
+      appName: DEFAULT_APP_NAME,
+      agencyLabel: DEFAULT_AGENCY_LABEL,
+      primaryColor: DEFAULT_PRIMARY,
+      accentColor: DEFAULT_ACCENT,
+    });
+    expect(DEFAULT_APP_NAME).toBe("Palace Desk");
+    expect(DEFAULT_AGENCY_LABEL).toBe("Premium Palace");
+    expect(DEFAULT_PRIMARY).toBe("#0a0a0a");
+    expect(DEFAULT_ACCENT).toBe("#d4af37");
+    expect(contrastRatio(ON_ACCENT, DEFAULT_ACCENT)).toBeGreaterThanOrEqual(4.5);
+    expect(validateBrandInput({ ...valid, primaryColor: DEFAULT_PRIMARY, accentColor: DEFAULT_ACCENT }).ok).toBe(true);
+  });
+
   it("rejects bad colors, reserved links, and unsafe logos", () => {
     expect(validateBrandInput({ ...valid, primaryColor: "blue" }).ok).toBe(false);
     expect(validateBrandInput({ ...valid, primaryColor: "#eeeeee" }).ok).toBe(false);

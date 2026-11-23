@@ -85,10 +85,10 @@ export function Shell() {
   }
 
   return (
-    <div className={cn("min-h-screen md:grid", collapsed ? "md:grid-cols-[84px_1fr]" : "md:grid-cols-[260px_1fr]")} style={brandStyle(brand)}>
-      <aside className="flex flex-col bg-[#0c1418] text-[#d5e4ea]">
+    <div className={cn("min-h-screen md:grid", collapsed ? "md:grid-cols-[84px_1fr]" : "md:grid-cols-[260px_1fr]")} style={brandStyle(brand, theme as "light" | "dark" | "ocean")}>
+      <aside className="flex flex-col bg-[#0a0a0a] text-[#f5f5f5]">
         <div className={cn("flex items-center gap-3 px-4 py-5", collapsed && "justify-center px-2")}>
-          {brand.logoUrl ? <img src={brand.logoUrl} alt="" className="h-10 w-10 rounded-xl object-cover" /> : <span className="grid h-10 w-10 place-items-center rounded-xl bg-teal text-sm font-semibold text-white">{brand.agencyLabel.slice(0, 1)}</span>}
+          {brand.logoUrl ? <img src={brand.logoUrl} alt="" className="h-10 w-10 rounded-xl object-cover" /> : <span className="grid h-10 w-10 place-items-center rounded-xl bg-teal text-sm font-semibold text-[color:var(--color-on-accent,#0a0a0a)]">{brand.agencyLabel.slice(0, 1)}</span>}
           {collapsed ? null : (
             <span>
               <span className="block text-sm font-semibold">{brand.agencyLabel}</span>
@@ -104,7 +104,7 @@ export function Shell() {
           {nav.map((link) => {
             const Icon = link.icon;
             return (
-              <NavLink key={link.to} to={link.to} title={link.label} className={({ isActive }) => cn("flex items-center gap-2 rounded-lg px-3 py-2 text-sm", isActive ? "bg-white/10 text-white" : "text-[#b7c9d0] hover:bg-white/5", collapsed && "justify-center px-2")}>
+              <NavLink key={link.to} to={link.to} title={link.label} className={({ isActive }) => cn("flex items-center gap-2 rounded-lg px-3 py-2 text-sm", isActive ? "bg-teal text-[color:var(--color-on-accent,#0a0a0a)]" : "text-[#d5d5d5] hover:bg-white/5", collapsed && "justify-center px-2")}>
                 <Icon className="h-4 w-4 shrink-0" />
                 {collapsed ? null : link.label}
               </NavLink>
@@ -114,7 +114,7 @@ export function Shell() {
         <div className="space-y-2 border-t border-white/10 p-3">
           <div className={cn("flex gap-1", collapsed && "flex-col")}>
             {(["light", "dark", "ocean"] as const).map((item) => (
-              <button key={item} type="button" onClick={() => setTheme(item)} className={cn("rounded-md px-2 py-1 text-xs capitalize", theme === item ? "bg-teal text-white" : "text-[#8ea4ae]")}>{collapsed ? item.slice(0, 1) : item}</button>
+              <button key={item} type="button" onClick={() => setTheme(item)} className={cn("rounded-md px-2 py-1 text-xs capitalize", theme === item ? "bg-teal text-[color:var(--color-on-accent,#0a0a0a)]" : "text-[#b5b5b5]")}>{collapsed ? item.slice(0, 1) : item}</button>
             ))}
           </div>
           <div className={cn("rounded-lg bg-white/5 px-3 py-2 text-xs", collapsed && "px-1 text-center")}>

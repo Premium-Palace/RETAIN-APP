@@ -1,7 +1,8 @@
-export const DEFAULT_APP_NAME = "Retain";
+export const DEFAULT_APP_NAME = "Palace Desk";
 export const DEFAULT_AGENCY_LABEL = "Premium Palace";
-export const DEFAULT_PRIMARY = "#17202b";
-export const DEFAULT_ACCENT = "#0e6e68";
+export const DEFAULT_PRIMARY = "#0a0a0a";
+export const DEFAULT_ACCENT = "#d4af37";
+export const ON_ACCENT = "#0a0a0a";
 export const PAPER = "#f3efe6";
 export const LOGO_MAX_BYTES = 512 * 1024;
 
@@ -138,13 +139,18 @@ export function validateBrandInput(input: {
   const slug = slugify(typeof input.slug === "string" ? input.slug : "");
   if (!appName || appName.length > 40) return { ok: false, error: "Enter an app name of 40 characters or fewer." };
   if (!agencyLabel || agencyLabel.length > 40) return { ok: false, error: "Enter an agency name of 40 characters or fewer." };
-  if (!primaryColor) return { ok: false, error: "Primary color must be a hex value like #17202b." };
-  if (!accentColor) return { ok: false, error: "Accent color must be a hex value like #0e6e68." };
+  if (!primaryColor) return { ok: false, error: "Primary color must be a hex value like #0a0a0a." };
+  if (!accentColor) return { ok: false, error: "Accent color must be a hex value like #d4af37." };
   if (contrastRatio(PAPER, primaryColor) < 4.5) {
     return { ok: false, error: "Primary color is too light for the sidebar text. Choose a darker color." };
   }
-  if (contrastRatio("#ffffff", accentColor) < 4.5) {
-    return { ok: false, error: "Accent color is too light for white button text. Choose a darker color." };
+  const onWhite = contrastRatio("#ffffff", accentColor);
+  const onBlack = contrastRatio(ON_ACCENT, accentColor);
+  if (onWhite < 1.2) {
+    return { ok: false, error: "Accent color is too light for button text. Choose a darker color." };
+  }
+  if (onWhite < 4.5 && onBlack < 4.5) {
+    return { ok: false, error: "Accent color needs stronger contrast for button text." };
   }
   if (supportEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(supportEmail)) {
     return { ok: false, error: "Support email is not valid." };

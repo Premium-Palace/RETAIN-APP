@@ -218,7 +218,7 @@ function Card({ label, value }: { label: string; value: string }) {
 }
 
 function Pill({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
-  return <button type="button" onClick={onClick} className={`rounded-full px-3 py-1 text-sm ${active ? "bg-teal text-white" : "border border-line"}`}>{children}</button>;
+  return <button type="button" onClick={onClick} className={`rounded-full px-3 py-1 text-sm ${active ? "bg-teal text-[color:var(--color-on-accent,#0a0a0a)]" : "border border-line"}`}>{children}</button>;
 }
 
 function weekGroups<T extends { day: string }>(days: T[]): [string, T[]][] {
@@ -236,8 +236,8 @@ function weekGroups<T extends { day: string }>(days: T[]): [string, T[]][] {
 
 function heatColor(value: number, max: number) {
   const step = value / max;
-  if (!value) return "rgba(47,191,180,0.12)";
-  return `rgba(47,191,180,${0.25 + step * 0.75})`;
+  if (!value) return "rgba(212,175,55,0.12)";
+  return `rgba(212,175,55,${0.25 + step * 0.75})`;
 }
 
 function barHeight(value: number, rows: { deposited: number; expenses: number }[]) {

@@ -7,8 +7,9 @@
   --color-paper: #f3efe6;
   --color-card: #fffdf8;
   --color-line: #e4d8c6;
-  --color-teal: #0e6e68;
-  --color-teal-dark: #0a534e;
+  --color-teal: #d4af37;
+  --color-teal-dark: #b8962e;
+  --color-on-accent: #0a0a0a;
   --color-copper: #9a4d2a;
   --color-moss: #2c6b4a;
   --color-danger: #8d2f2f;
@@ -46,15 +47,16 @@ textarea {
 }
 
 html[data-theme="dark"] {
-  --color-ink: #e7eef2;
-  --color-paper: #0e171c;
-  --color-card: #152229;
-  --color-line: #2a3d46;
-  --color-muted: #93a4ad;
-  --color-teal: #2fbfb4;
-  --color-teal-dark: #1a8f86;
+  --color-ink: #f5f5f5;
+  --color-paper: #0a0a0a;
+  --color-card: #111111;
+  --color-line: #2a2a2a;
+  --color-muted: #b5b5b5;
+  --color-teal: #d4af37;
+  --color-teal-dark: #b8962e;
+  --color-on-accent: #0a0a0a;
   --color-danger: #e07a7a;
-  --color-copper: #e0a06a;
+  --color-copper: #d4af37;
   color-scheme: dark;
 }
 

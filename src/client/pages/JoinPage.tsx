@@ -71,16 +71,16 @@ export function JoinPage() {
 
   return (
     <div className="grid min-h-screen lg:grid-cols-2" style={brandStyle(brand)}>
-      <section className="px-6 py-10 text-paper lg:px-12 lg:py-16" style={{ background: brand.primaryColor }}>
+      <section className="px-6 py-10 text-[#f5f5f5] lg:px-12 lg:py-16" style={{ background: brand.primaryColor }}>
         <div className="flex items-center gap-3">
           {brand.logoUrl ? <img src={brand.logoUrl} alt="" className="h-12 w-12 rounded-full bg-paper object-cover" /> : null}
           <div>
-            <p className="text-xs uppercase tracking-[0.2em] text-paper/60">{brand.agencyLabel}</p>
+            <p className="text-xs uppercase tracking-[0.2em] text-[#f5f5f5]/60">{brand.agencyLabel}</p>
             <p className="font-display text-3xl leading-none">{brand.appName}</p>
           </div>
         </div>
         <h1 className="mt-8 max-w-md font-display text-5xl leading-tight">You've been invited to join {preview.teamName} on {preview.appName}</h1>
-        <p className="mt-4 max-w-md text-paper/75">Invite: {preview.label}. You will join as {preview.role === "manager" ? "a manager" : "an agent"}.</p>
+        <p className="mt-4 max-w-md text-[#f5f5f5]/75">Invite: {preview.label}. You will join as {preview.role === "manager" ? "a manager" : "an agent"}.</p>
       </section>
       <section className="flex items-center px-6 py-10">
         <div className="mx-auto w-full max-w-md">
