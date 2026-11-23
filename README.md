@@ -171,4 +171,5 @@ Do not commit carrier exports. They contain client personal data. Map them in th
 - `migrations/0008_carriers.sql` stores each agent's carriers, import presets, and import change log. Apply it on the remote D1 database before the next deploy. No new bindings or environment variables.
 - `migrations/0009_owner_invites.sql` adds a parent team link and owner invite links. Apply it before the next deploy. Joining through `/join/<token>` places the person in the owner's downline.
 - `migrations/0010_pipeline.sql` adds the sales pipeline, daily KPIs, expenses, CRM tasks, and the carrier product catalog. Apply it before the next deploy.
+- `migrations/0011_agency.sql` adds recruiting records for Agency HQ. Apply it before the next deploy.
 - `public/_headers` sets Content-Type on static files when an upload did not store one.

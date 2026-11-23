@@ -65,8 +65,9 @@ import { createAgentCarrier, deleteAgentCarrier, listAgentCarriers, updateAgentC
 import { cleanMapping, cleanStatusMap, commitCarrierImport, listImportPresets, previewCarrierImport, saveImportPreset } from "../src/server/imports";
 import { acceptOwnerInvite, createOwnerInvite, getOwnerInvite, listOwnerInvites, previewOwnerInvite, revokeOwnerInvite } from "../src/server/owner-invites";
 import { timeframeRange, type Timeframe } from "../src/domain/pipeline";
+import { agencyPolicies, agencySummary, endOfDay, listRecruits, saveRecruit } from "../src/server/agency";
 import { addCatalogProduct, addExpense, attention, listCatalog, listDeals, markIssuePaid, setGoal, submitDeal, tracker, updateDeal, upsertKpi, ensureCatalog } from "../src/server/desk";
-import { ASSISTANT_SQL, CARRIERS_SQL, COMP_SQL, DOCUMENTS_SQL, MIGRATION_SQL, OWNER_INVITES_SQL, PIPELINE_SQL, SIGN_IN_SQL, TEAMS_SQL } from "../src/server/schema";
+import { AGENCY_SQL, ASSISTANT_SQL, CARRIERS_SQL, COMP_SQL, DOCUMENTS_SQL, MIGRATION_SQL, OWNER_INVITES_SQL, PIPELINE_SQL, SIGN_IN_SQL, TEAMS_SQL } from "../src/server/schema";
 import {
   adminOverview,
   assertPlatformOwner,
@@ -424,6 +425,7 @@ authed.use("/expenses", requireAccess);
 authed.use("/goal", requireAccess);
 authed.use("/tracker", requireAccess);
 authed.use("/attention", requireAccess);
+authed.use("/agency/*", requireAccess);
 authed.use("/carriers", requireAccess);
 authed.use("/carriers/*", requireAccess);
 authed.use("/messages", requireAccess);
@@ -593,6 +595,47 @@ authed.get("/tracker", async (c) => {
     cardTo: range.to,
     today,
   }));
+});
+
+authed.get("/agency/summary", async (c) => {
+  const url = new URL(c.req.url);
+  const today = new Date().toISOString().slice(0, 10);
+  return c.json(await agencySummary(c.get("sql"), c.get("agent").id, (url.searchParams.get("timeframe") || "mtd") as Timeframe, today));
+});
+
+authed.get("/agency/eod", async (c) => {
+  const url = new URL(c.req.url);
+  return c.json(await endOfDay(c.get("sql"), c.get("agent").id, url.searchParams.get("date"), new Date()));
+});
+
+authed.get("/agency/policies", async (c) => {
+  const url = new URL(c.req.url);
+  return c.json({
+    policies: await agencyPolicies(c.get("sql"), c.get("agent").id, {
+      timeframe: (url.searchParams.get("timeframe") || "mtd") as Timeframe,
+      rep: url.searchParams.get("rep") ?? "",
+      pipeline: url.searchParams.get("pipeline") ?? "",
+      carrier: url.searchParams.get("carrier") ?? "",
+      today: new Date().toISOString().slice(0, 10),
+    }),
+  });
+});
+
+authed.get("/agency/recruits", async (c) => c.json({ recruits: await listRecruits(c.get("sql"), c.get("agent").id) }));
+
+authed.post("/agency/recruits", async (c) => {
+  const body = await readJson(c);
+  const id = await saveRecruit(c.get("sql"), c.get("agent").id, {
+    name: String(body.name ?? ""),
+    email: String(body.email ?? ""),
+    phone: String(body.phone ?? ""),
+    city: String(body.city ?? ""),
+    state: String(body.state ?? ""),
+    stage: String(body.stage ?? "Outreach"),
+    compLevel: Number(body.compLevel ?? 0),
+    examDate: String(body.examDate ?? ""),
+  }, new Date().toISOString());
+  return c.json({ id }, 201);
 });
 
 authed.get("/attention", async (c) => {
@@ -1436,6 +1479,8 @@ async function ensureSchema(env: Env) {
     }
     await runSql(env, PIPELINE_SQL.split(";").filter((statement) => !/^\s*ALTER\s/i.test(statement.trim())).join(";"));
   }
+  const recruits = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'recruits'").first();
+  if (!recruits) await runSql(env, AGENCY_SQL);
   const controls = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'agent_sessions'").first();
   if (!controls) {
     const columns = await env.DB.prepare("PRAGMA table_info(agents)").all<{ name: string }>();

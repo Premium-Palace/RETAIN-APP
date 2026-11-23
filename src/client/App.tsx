@@ -15,6 +15,7 @@ import { ImportPage } from "./pages/ImportPage";
 import { JoinPage } from "./pages/JoinPage";
 import { MessagesPage } from "./pages/MessagesPage";
 import { ResetPasswordPage } from "./pages/ResetPasswordPage";
+import { AgencyPage } from "./pages/AgencyPage";
 import { RetentionPage, SoonPage, TrackerRoute } from "./pages/PortalPages";
 import { SettingsPage } from "./pages/SettingsPage";
 
@@ -30,7 +31,7 @@ export function App() {
         <Route path="/" element={<TrackerRoute />} />
         <Route path="/tracker" element={<TrackerRoute />} />
         <Route path="/book" element={<BookDeskPage />} />
-        <Route path="/hq" element={<SoonPage title="Agency HQ" text="Performance and building views for managers are next. Your downline still lives in Admin." />} />
+        <Route path="/hq" element={<AgencyPage />} />
         <Route path="/crm" element={<SoonPage title="CRM" text="Tasks, the pipeline, and clients are next. Follow-ups still live in Retention." />} />
         <Route path="/leaderboard" element={<SoonPage title="Leaderboard" text="The org leaderboard is next." />} />
         <Route path="/retention" element={<RetentionPage />} />

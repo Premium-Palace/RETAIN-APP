@@ -367,6 +367,7 @@ export async function seedDemo(sql: Sql, now = new Date()): Promise<{ created: b
   await seedBookForAgent(sql, agent.id, now);
   await ensureDemoTeam(sql, now);
   await seedPortal(sql, now);
+  await seedRecruits(sql, now);
   if (!existing) await sql.run("INSERT INTO app_flags (key, value) VALUES ('seed_v1', ?)", [stamp]);
   return { created: !existing };
 }
@@ -537,4 +538,38 @@ export async function seedPortal(sql: Sql, now = new Date()): Promise<void> {
     [crypto.randomUUID(), casey.id, addDays(today, -10), stamp],
   );
   await sql.run("INSERT INTO app_flags (key, value) VALUES ('portal_v1', ?)", [stamp]);
+}
+
+const RECRUIT_SEED: [string, string, string, string][] = [
+  ["Noah Ellis", "Outreach", "Austin", "TX"],
+  ["Priya Shah", "Studying", "Dallas", "TX"],
+  ["Luis Ortega", "Exam passed", "Houston", "TX"],
+  ["Mina Cho", "Contracting", "San Antonio", "TX"],
+  ["Owen Blake", "Training", "Fort Worth", "TX"],
+  ["Rosa Nguyen", "Active Agent", "El Paso", "TX"],
+];
+
+export async function seedRecruits(sql: Sql, now = new Date()): Promise<void> {
+  const flag = await sql.get("SELECT key FROM app_flags WHERE key = 'recruits_v1'");
+  if (flag) return;
+  const casey = await getAgentByEmail(sql, DEMO_AGENT_EMAIL);
+  if (!casey) return;
+  const stamp = now.toISOString();
+  for (const [name, stage, city, state] of RECRUIT_SEED) {
+    const id = crypto.randomUUID();
+    await sql.run(
+      `INSERT INTO recruits (id, owner_agent_id, name, email, phone, city, state, stage, comp_level, exam_date, stage_changed_at, linked_agent_id, created_at, updated_at)
+       VALUES (?, ?, ?, ?, '555-010-0188', ?, ?, ?, 60, NULL, ?, NULL, ?, ?)`,
+      [id, casey.id, name, `${name.split(" ")[0].toLowerCase()}@premiumpalace.example`, city, state, stage, stamp, stamp, stamp],
+    );
+    for (const title of ["Welcome", "Login", "E&O", "Contracting"]) {
+      await sql.run("INSERT INTO recruit_steps (id, recruit_id, title, done_at) VALUES (?, ?, ?, ?)", [
+        crypto.randomUUID(),
+        id,
+        title,
+        stage === "Active Agent" || stage === "Training" ? stamp : null,
+      ]);
+    }
+  }
+  await sql.run("INSERT INTO app_flags (key, value) VALUES ('recruits_v1', ?)", [stamp]);
 }
