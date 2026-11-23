@@ -89,7 +89,7 @@ export function AdminOverviewPage() {
 
 function OverviewPeople() {
   const { data, error } = useOwnerQuery<{
-    teams: { id: string; name: string; email: string; teamName: string | null; standing: string; planLabel: string; downline: { id: string; name: string; email: string; standing: string; planLabel: string }[] }[];
+    teams: { id: string; name: string; email: string; teamId: string | null; teamName: string | null; teamParentId: string | null; standing: string; planLabel: string; downline: { id: string; name: string; email: string; standing: string; planLabel: string }[] }[];
     unassigned: { id: string; name: string; email: string; standing: string; planLabel: string }[];
   }>("/api/admin/overview");
   const [open, setOpen] = useState<string | null>(null);
@@ -97,7 +97,7 @@ function OverviewPeople() {
     <section className="space-y-3">
       <h2 className="font-display text-2xl">Accounts</h2>
       {error ? <Notice>{error}</Notice> : null}
-      {data?.teams.map((manager) => {
+      {data?.teams.filter((manager) => !manager.teamParentId || !data.teams.some((item) => item.teamId && item.teamId === manager.teamParentId)).map((manager) => {
         const expanded = open === manager.id;
         return (
           <article key={manager.id} className="rounded-2xl border border-line bg-card">
@@ -113,6 +113,15 @@ function OverviewPeople() {
                 {manager.downline.length === 0 ? <li className="text-sm text-muted">No agents on this team yet.</li> : manager.downline.map((agent) => (
                   <li key={agent.id} className="py-1 text-sm">
                     {agent.name} · {agent.standing} · {agent.planLabel}
+                  </li>
+                ))}
+                {data.teams.filter((child) => child.teamParentId && child.teamParentId === manager.teamId).map((child) => (
+                  <li key={child.id} className="mt-2 rounded-xl bg-paper px-3 py-2 text-sm">
+                    <p className="font-medium">{child.name} · manager · {child.teamName}</p>
+                    <p className="text-muted">{child.standing} · {child.planLabel}</p>
+                    {child.downline.map((agent) => (
+                      <p key={agent.id} className="mt-1">{agent.name} · {agent.standing} · {agent.planLabel}</p>
+                    ))}
                   </li>
                 ))}
               </ul>
@@ -343,6 +352,8 @@ export function AdminManagersPage() {
       teamName: string | null;
       planLabel: string;
       standing: string;
+      teamId: string | null;
+      teamParentId: string | null;
       downline: { id: string; name: string; email: string; standing: string; planLabel: string; policies: number; atRisk: number; pending: number }[];
     }[];
   }>("/api/admin/managers");
@@ -352,7 +363,7 @@ export function AdminManagersPage() {
       <PageTitle kicker="Owner" title="Managers" text="Each manager and the agents on their team. Counts only. Client names are not shown here." />
       {error ? <Notice>{error}</Notice> : null}
       <div className="space-y-3">
-        {data?.managers.map((manager) => {
+        {data?.managers.filter((manager) => !manager.teamParentId || !data.managers.some((item) => item.teamId && item.teamId === manager.teamParentId)).map((manager) => {
           const expanded = open === manager.id;
           return (
             <article key={manager.id} className="rounded-2xl border border-line bg-card">
@@ -379,6 +390,17 @@ export function AdminManagersPage() {
                       ))}
                     </ul>
                   )}
+                  <ul className="mt-2 space-y-2">
+                    {data.managers.filter((child) => child.teamParentId && child.teamParentId === manager.teamId).map((child) => (
+                      <li key={child.id} className="rounded-xl border border-line px-3 py-2 text-sm">
+                        <p className="font-medium">{child.name} · manager</p>
+                        <p className="text-muted">{child.email} · {child.teamName} · {child.planLabel}</p>
+                        {child.downline.map((agent) => (
+                          <p key={agent.id} className="mt-1 text-muted">{agent.name} · {agent.policies} policies · {agent.atRisk} at risk · {agent.pending} pending</p>
+                        ))}
+                      </li>
+                    ))}
+                  </ul>
                 </div>
               ) : null}
             </article>

@@ -20,6 +20,7 @@ import {
   setAccountTrial,
   updateAccountProfile,
 } from "../src/server/admin";
+import { createOwnerInvite, listOwnerInvites, revokeOwnerInvite } from "../src/server/owner-invites";
 import { createTeam, joinTeam, createInvite } from "../src/server/teams";
 import type { Sql } from "../src/server/sql";
 import { createSql } from "./helpers";
@@ -63,6 +64,9 @@ describe("admin APIs", () => {
       () => recordForcedSignOut(sql, stranger, owner.id, now, owners),
       () => createPasswordResetLink(sql, stranger, owner.id, now, owners, "http://localhost"),
       () => requireStripeSubscription(sql, stranger.email, owner.id, owners, "stripe", true),
+      () => listOwnerInvites(sql, stranger.email, owners, now, "https://retain.example"),
+      () => createOwnerInvite(sql, stranger, { label: "Managers demo", role: "agent", comp: "none" }, now, owners, "https://retain.example"),
+      () => revokeOwnerInvite(sql, stranger, "missing", now, owners),
     ];
     for (const call of calls) {
       await expect(call()).rejects.toBeInstanceOf(HttpError);

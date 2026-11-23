@@ -46,6 +46,7 @@ const RESERVED_SLUGS = new Set([
   "icons",
   "assets",
   "admin",
+  "join",
 ]);
 
 export function defaultBrand(): PublicBrand {

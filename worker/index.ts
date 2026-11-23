@@ -63,7 +63,8 @@ import {
 import { seedBookForAgent, seedDemo } from "../src/server/seed";
 import { createAgentCarrier, deleteAgentCarrier, listAgentCarriers, updateAgentCarrier } from "../src/server/carrier-book";
 import { cleanMapping, cleanStatusMap, commitCarrierImport, listImportPresets, previewCarrierImport, saveImportPreset } from "../src/server/imports";
-import { ASSISTANT_SQL, CARRIERS_SQL, COMP_SQL, DOCUMENTS_SQL, MIGRATION_SQL, SIGN_IN_SQL, TEAMS_SQL } from "../src/server/schema";
+import { acceptOwnerInvite, createOwnerInvite, getOwnerInvite, listOwnerInvites, previewOwnerInvite, revokeOwnerInvite } from "../src/server/owner-invites";
+import { ASSISTANT_SQL, CARRIERS_SQL, COMP_SQL, DOCUMENTS_SQL, MIGRATION_SQL, OWNER_INVITES_SQL, SIGN_IN_SQL, TEAMS_SQL } from "../src/server/schema";
 import {
   adminOverview,
   assertPlatformOwner,
@@ -183,6 +184,43 @@ app.get("/api/files/:token", async (c) => {
 
 app.get("/api/config", (c) => c.json(publicConfig(readConfig(c.env, c.req.url))));
 
+app.get("/api/join/:token", async (c) => {
+  return c.json(await previewOwnerInvite(c.get("sql"), c.req.param("token"), new Date().toISOString()));
+});
+
+app.post("/api/join/:token", async (c) => {
+  const body = await readJson(c);
+  const email = String(body.email ?? "").trim().toLowerCase();
+  const password = String(body.password ?? "");
+  const name = String(body.name ?? "").trim();
+  const phone = String(body.phone ?? "").trim();
+  const agencyName = String(body.agencyName ?? "").trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError("Enter a valid email.", 400);
+  if (password.length < 10) throw new HttpError("Use at least 10 characters for the password.", 400);
+  if (!name) throw new HttpError("Enter your name.", 400);
+  const sql = c.get("sql");
+  if (await getAgentByEmail(sql, email)) throw new HttpError("An account with that email already exists.", 409);
+  const token = c.req.param("token");
+  const preview = await previewOwnerInvite(sql, token, new Date().toISOString());
+  if (preview.status !== "active") throw new HttpError("This invite can no longer be used.", 410);
+  const config = readConfig(c.env, c.req.url);
+  const now = new Date();
+  const trialEnds = config.allowFreeTrial ? new Date(now.getTime() + config.freeTrialDays * 86_400_000).toISOString() : null;
+  const agent = await insertAgent(sql, {
+    email,
+    passwordHash: await hashPassword(password),
+    name,
+    phone,
+    agencyName,
+    subscriptionStatus: config.allowFreeTrial ? "trialing" : "inactive",
+    trialEndsAt: trialEnds,
+    now: now.toISOString(),
+  });
+  await acceptOwnerInvite(sql, agent.id, token, now.toISOString());
+  await startSession(c, agent.id);
+  return c.json({ agent: await presentAgent(c, agent) });
+});
+
 app.post("/api/auth/signup", async (c) => {
   const body = await readJson(c);
   const email = String(body.email ?? "").trim().toLowerCase();
@@ -210,6 +248,8 @@ app.post("/api/auth/signup", async (c) => {
   });
   const inviteCode = String(body.inviteCode ?? "").trim();
   if (inviteCode) await joinTeam(sql, agent.id, inviteCode, now.toISOString());
+  const joinToken = String(body.joinToken ?? "").trim();
+  if (joinToken) await acceptOwnerInvite(sql, agent.id, joinToken, now.toISOString());
   await startSession(c, agent.id);
   return c.json({ agent: await presentAgent(c, agent) });
 });
@@ -894,6 +934,50 @@ authed.get("/admin/managers", async (c) => {
   return c.json(await listManagers(c.get("sql"), c.get("agent").email, config, new Date().toISOString(), config.billingMode));
 });
 
+authed.get("/admin/invites", async (c) => {
+  const config = readConfig(c.env, c.req.url);
+  return c.json(await listOwnerInvites(c.get("sql"), c.get("agent").email, config, new Date().toISOString(), config.appUrl));
+});
+
+authed.post("/admin/invites", async (c) => {
+  const config = readConfig(c.env, c.req.url);
+  const body = await readJson(c);
+  const invite = await createOwnerInvite(
+    c.get("sql"),
+    c.get("agent"),
+    {
+      label: String(body.label ?? ""),
+      role: String(body.role ?? ""),
+      uplineAgentId: String(body.uplineAgentId ?? ""),
+      comp: String(body.comp ?? "none"),
+      compUntil: body.compUntil ? String(body.compUntil) : null,
+      maxUses: body.maxUses == null || body.maxUses === "" ? null : Number(body.maxUses),
+      expiresAt: body.expiresAt ? String(body.expiresAt) : null,
+    },
+    new Date().toISOString(),
+    config,
+    config.appUrl,
+  );
+  return c.json({ invite }, 201);
+});
+
+authed.get("/admin/invites/:id", async (c) => {
+  const config = readConfig(c.env, c.req.url);
+  return c.json(await getOwnerInvite(c.get("sql"), c.get("agent").email, config, c.req.param("id"), new Date().toISOString(), config.appUrl));
+});
+
+authed.post("/admin/invites/:id/revoke", async (c) => {
+  const config = readConfig(c.env, c.req.url);
+  await revokeOwnerInvite(c.get("sql"), c.get("agent"), c.req.param("id"), new Date().toISOString(), config);
+  return c.json({ ok: true });
+});
+
+authed.post("/join/:token/accept", async (c) => {
+  await acceptOwnerInvite(c.get("sql"), c.get("agent").id, c.req.param("token"), new Date().toISOString());
+  const agent = await getAgent(c.get("sql"), c.get("agent").id);
+  return c.json({ agent: agent ? await presentAgent(c, agent) : null });
+});
+
 authed.get("/admin/audit", async (c) => {
   const config = readConfig(c.env, c.req.url);
   const action = new URL(c.req.url).searchParams.get("action") ?? "all";
@@ -1187,6 +1271,13 @@ async function ensureSchema(env: Env) {
     const names = new Set((columns.results ?? []).map((column) => column.name));
     if (!names.has("past_due_flag")) await env.DB.prepare("ALTER TABLE policies ADD COLUMN past_due_flag TEXT NOT NULL DEFAULT ''").run();
     await runSql(env, CARRIERS_SQL.replace("ALTER TABLE policies ADD COLUMN past_due_flag TEXT NOT NULL DEFAULT '';", ""));
+  }
+  const ownerInvites = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'owner_invites'").first();
+  if (!ownerInvites) {
+    const columns = await env.DB.prepare("PRAGMA table_info(teams)").all<{ name: string }>();
+    const names = new Set((columns.results ?? []).map((column) => column.name));
+    if (!names.has("parent_team_id")) await env.DB.prepare("ALTER TABLE teams ADD COLUMN parent_team_id TEXT").run();
+    await runSql(env, OWNER_INVITES_SQL.replace("ALTER TABLE teams ADD COLUMN parent_team_id TEXT;", ""));
   }
   const controls = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'agent_sessions'").first();
   if (!controls) {

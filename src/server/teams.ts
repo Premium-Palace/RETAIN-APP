@@ -25,6 +25,7 @@ export type TeamRow = {
   support_email: string;
   support_phone: string;
   powered_by: number;
+  parent_team_id?: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -156,6 +157,45 @@ export async function createInvite(sql: Sql, actorId: string, now: string) {
     now,
   ]);
   return { id, code, path: `/t/${member.team.slug}?code=${code}` };
+}
+
+export async function placeOnTeam(sql: Sql, agentId: string, teamId: string, role: "agent" | "manager", now: string) {
+  await sql.run("DELETE FROM team_members WHERE agent_id = ?", [agentId]);
+  await sql.run("INSERT INTO team_members (team_id, agent_id, role, created_at) VALUES (?, ?, ?, ?)", [teamId, agentId, role, now]);
+}
+
+export async function createChildTeam(sql: Sql, agentId: string, parent: TeamRow, name: string, now: string): Promise<TeamRow> {
+  await sql.run("DELETE FROM team_members WHERE agent_id = ?", [agentId]);
+  const clean = name.replace(/[\r\n\t]/g, " ").trim().slice(0, 80) || "Team";
+  const slug = await uniqueSlug(sql, slugify(clean) || "team");
+  const id = crypto.randomUUID();
+  await sql.run(
+    `INSERT INTO teams (
+      id, name, slug, app_name, agency_label, logo_mime, logo_data, primary_color, accent_color,
+      support_email, support_phone, powered_by, parent_team_id, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      id,
+      clean,
+      slug,
+      parent.app_name,
+      parent.agency_label,
+      parent.logo_mime,
+      parent.logo_data,
+      parent.primary_color,
+      parent.accent_color,
+      parent.support_email,
+      parent.support_phone,
+      parent.powered_by,
+      parent.id,
+      now,
+      now,
+    ],
+  );
+  await sql.run("INSERT INTO team_members (team_id, agent_id, role, created_at) VALUES (?, ?, 'manager', ?)", [id, agentId, now]);
+  const team = await getTeam(sql, id);
+  if (!team) throw new HttpError("Could not create the team.", 500);
+  return team;
 }
 
 export async function joinTeam(sql: Sql, agentId: string, code: string, now: string) {

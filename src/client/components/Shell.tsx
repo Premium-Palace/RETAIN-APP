@@ -45,6 +45,7 @@ const adminLinks = [
   { to: "/admin/access", label: "Free access" },
   { to: "/admin/managers", label: "Managers" },
   { to: "/admin/audit", label: "Audit log" },
+  { to: "/admin/invites", label: "Invites" },
 ];
 
 export function Shell() {

@@ -1,6 +1,7 @@
 import { Navigate, Route, Routes } from "react-router";
 import { Shell } from "./components/Shell";
 import { AlertsPage } from "./pages/AlertsPage";
+import { AdminInvitesPage } from "./pages/admin/InvitesPage";
 import { AccountDetailPage, AdminAccessPage, AdminAccountsPage, AdminAuditPage, AdminManagersPage, AdminOverviewPage, AdminSubscriptionsPage } from "./pages/admin/pages";
 import { LoginPage, SignupPage, TeamSignInPage } from "./pages/AuthPages";
 import { BrandingPage } from "./pages/BrandingPage";
@@ -11,6 +12,7 @@ import { DocumentsPage } from "./pages/DocumentsPage";
 import { FollowUpsPage } from "./pages/FollowUpsPage";
 import { CarriersPage } from "./pages/CarriersPage";
 import { ImportPage } from "./pages/ImportPage";
+import { JoinPage } from "./pages/JoinPage";
 import { MessagesPage } from "./pages/MessagesPage";
 import { ResetPasswordPage } from "./pages/ResetPasswordPage";
 import { SettingsPage } from "./pages/SettingsPage";
@@ -22,6 +24,7 @@ export function App() {
       <Route path="/signup" element={<SignupPage />} />
       <Route path="/t/:slug" element={<TeamSignInPage />} />
       <Route path="/reset-password/:token" element={<ResetPasswordPage />} />
+      <Route path="/join/:token" element={<JoinPage />} />
       <Route element={<Shell />}>
         <Route path="/" element={<DashboardPage />} />
         <Route path="/book" element={<BookPage view="book" />} />
@@ -44,6 +47,7 @@ export function App() {
         <Route path="/admin/access" element={<AdminAccessPage />} />
         <Route path="/admin/managers" element={<AdminManagersPage />} />
         <Route path="/admin/audit" element={<AdminAuditPage />} />
+        <Route path="/admin/invites" element={<AdminInvitesPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

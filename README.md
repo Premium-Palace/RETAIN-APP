@@ -169,4 +169,5 @@ Do not commit carrier exports. They contain client personal data. Map them in th
 - `migrations/0006_account_controls.sql` adds a disabled flag, session rows for force sign-out, and one-time password reset links. It is kept identical to `ACCOUNT_CONTROL_SQL`. Apply it before the next deploy.
 - `migrations/0007_documents.sql` stores policy packet metadata, prior coverage, secure links, and the document send log. PDF files up to 512KB are stored in D1. Larger PDFs, up to 15MB, go to the existing KV binding under a `doc:` key. If you add an R2 bucket, bind it as `FILES` and the worker will use that instead of KV. No R2 binding is configured yet.
 - `migrations/0008_carriers.sql` stores each agent's carriers, import presets, and import change log. Apply it on the remote D1 database before the next deploy. No new bindings or environment variables.
+- `migrations/0009_owner_invites.sql` adds a parent team link and owner invite links. Apply it before the next deploy. Joining through `/join/<token>` places the person in the owner's downline.
 - `public/_headers` sets Content-Type on static files when an upload did not store one.

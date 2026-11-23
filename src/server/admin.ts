@@ -141,6 +141,7 @@ type AccountRow = {
   disabled: number;
   team_id: string | null;
   team_name: string | null;
+  team_parent_id: string | null;
   team_role: string | null;
   note: string | null;
   expires_at: string | null;
@@ -153,6 +154,7 @@ export type AccountRecord = {
   email: string;
   teamId: string | null;
   teamName: string | null;
+  teamParentId: string | null;
   teamRole: string | null;
   standing: "comped" | "trial" | "paying" | "preview" | "locked" | "disabled";
   plan: PlanKind;
@@ -214,7 +216,9 @@ function groupTeams(accounts: AccountRecord[]) {
       id: manager.id,
       name: manager.name,
       email: manager.email,
+      teamId: manager.teamId,
       teamName: manager.teamName,
+      teamParentId: manager.teamParentId,
       standing: manager.standing,
       planLabel: manager.planLabel,
       downline: accounts
@@ -301,6 +305,7 @@ export async function listManagers(sql: Sql, actorEmail: string, config: OwnerCo
       email: manager.email,
       teamId: manager.teamId,
       teamName: manager.teamName,
+      teamParentId: manager.teamParentId,
       planLabel: manager.planLabel,
       standing: manager.standing,
       downline: accounts
@@ -333,7 +338,7 @@ async function loadAccounts(sql: Sql, now: string, billingMode: "preview" | "str
   const rows = await sql.all<AccountRow>(
     `SELECT a.id, a.name, a.email, a.created_at, a.subscription_status, a.trial_ends_at,
         s.signed_in_at AS last_sign_in_at, a.disabled,
-        t.id AS team_id, t.name AS team_name, m.role AS team_role,
+        t.id AS team_id, t.name AS team_name, t.parent_team_id AS team_parent_id, m.role AS team_role,
         c.note, c.expires_at, c.revoked_at
      FROM agents a
      LEFT JOIN agent_sign_ins s ON s.agent_id = a.id
@@ -375,6 +380,7 @@ function toAccount(row: AccountRow, now: string, billingMode: "preview" | "strip
     email: row.email,
     teamId: row.team_id,
     teamName: row.team_name,
+    teamParentId: row.team_parent_id,
     teamRole: row.team_role,
     standing,
     plan,
@@ -505,7 +511,7 @@ export async function getAccountDetail(
     `SELECT a.id, a.name, a.email, a.phone, a.created_at, a.subscription_status, a.trial_ends_at, a.disabled,
         a.stripe_customer_id, a.stripe_subscription_id, a.cancel_at_period_end,
         s.signed_in_at AS last_sign_in_at,
-        t.id AS team_id, t.name AS team_name, m.role AS team_role,
+        t.id AS team_id, t.name AS team_name, t.parent_team_id AS team_parent_id, m.role AS team_role,
         c.note, c.expires_at, c.revoked_at
      FROM agents a
      LEFT JOIN agent_sign_ins s ON s.agent_id = a.id
