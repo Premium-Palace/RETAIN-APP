@@ -33,6 +33,7 @@ export async function runDailyAlerts(
         trialEndsAt: agent.trial_ends_at,
         now: stamp,
         comp: comps.get(agent.id) ?? null,
+        disabled: Boolean(agent.disabled),
       })
     ) {
       continue;

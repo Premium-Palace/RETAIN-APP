@@ -9,6 +9,7 @@ export function createSql(): Sql {
   db.exec(readFileSync(new URL("../migrations/0003_teams.sql", import.meta.url), "utf8"));
   db.exec(readFileSync(new URL("../migrations/0004_comp.sql", import.meta.url), "utf8"));
   db.exec(readFileSync(new URL("../migrations/0005_sign_ins.sql", import.meta.url), "utf8"));
+  db.exec(readFileSync(new URL("../migrations/0006_account_controls.sql", import.meta.url), "utf8"));
   return {
     async all<T>(query: string, params: unknown[] = []) {
       return db.prepare(query).all(...params) as T[];

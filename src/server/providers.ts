@@ -128,6 +128,15 @@ export async function createPortalSession(options: {
   return url;
 }
 
+export async function setSubscriptionCancelAtPeriodEnd(secretKey: string, subscriptionId: string, cancel: boolean): Promise<void> {
+  assertStripeTestKey(secretKey);
+  await stripeForm(
+    secretKey,
+    `/v1/subscriptions/${encodeURIComponent(subscriptionId)}`,
+    new URLSearchParams({ cancel_at_period_end: cancel ? "true" : "false" }),
+  );
+}
+
 async function stripeForm(secretKey: string, path: string, body: URLSearchParams): Promise<Record<string, unknown>> {
   const response = await fetch(`https://api.stripe.com${path}`, {
     method: "POST",

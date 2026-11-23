@@ -1,6 +1,6 @@
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { computeKpis, isStatus, type PolicyStatus } from "../src/domain/book";
-import { hasProductAccess, planStripeEvent, verifyStripeSignature } from "../src/domain/billing";
+import { hasProductAccess, planStripeEvent, signInRefusal, verifyStripeSignature } from "../src/domain/billing";
 import { IMPORT_FIELDS, parseCsv, planImport, suggestMapping, type ColumnMapping, type ImportField } from "../src/domain/csv";
 import { decideSend, draftKindForStatus, ensureOptOut, type DraftTone } from "../src/domain/messaging";
 import { firstName, formatDate, parseDate, phoneDigits } from "../src/domain/values";
@@ -23,6 +23,7 @@ import {
   draftWithLlm,
   sendEmail,
   sendTwilioMessage,
+  setSubscriptionCancelAtPeriodEnd,
   twilioSignature,
 } from "../src/server/providers";
 import {
@@ -52,10 +53,22 @@ import {
   adminOverview,
   assertPlatformOwner,
   compInput,
+  clearSessionRows,
+  consumePasswordReset,
+  createPasswordResetLink,
+  getAccountDetail,
   getComp,
   grantComp,
   isPlatformOwner,
   listAccounts,
+  listSessionTokens,
+  markSubscriptionCancelFlag,
+  recordForcedSignOut,
+  requireStripeSubscription,
+  setAccountDisabled,
+  setAccountRole,
+  setAccountTrial,
+  updateAccountProfile,
   listAuditLog,
   listDirectory,
   listManagers,
@@ -172,14 +185,25 @@ app.post("/api/auth/login", async (c) => {
   if (!agent || !(await verifyPassword(password, agent.password_hash))) {
     throw new HttpError("Email or password is not right.", 401);
   }
+  const refusal = signInRefusal(agent);
+  if (refusal) throw new HttpError(refusal, 403);
   await startSession(c, agent.id);
   return c.json({ agent: await presentAgent(c, agent) });
 });
 
 app.post("/api/auth/logout", async (c) => {
   const token = readCookie(c.req.header("Cookie"), "retain_session");
-  if (token) await c.env.SESSIONS.delete(`sess:${token}`);
+  if (token) {
+    await c.env.SESSIONS.delete(`sess:${token}`);
+    await c.get("sql").run("DELETE FROM agent_sessions WHERE token = ?", [token]);
+  }
   c.header("Set-Cookie", sessionCookie("", 0, isSecure(c.req.url)));
+  return c.json({ ok: true });
+});
+
+app.post("/api/auth/reset-password", async (c) => {
+  const body = await readJson(c);
+  await consumePasswordReset(c.get("sql"), String(body.token ?? ""), String(body.password ?? ""), new Date().toISOString());
   return c.json({ ok: true });
 });
 
@@ -676,6 +700,97 @@ authed.get("/admin/audit", async (c) => {
   return c.json(await listAuditLog(c.get("sql"), c.get("agent").email, config, action));
 });
 
+authed.get("/admin/accounts/:accountId", async (c) => {
+  const config = readConfig(c.env, c.req.url);
+  return c.json(await getAccountDetail(c.get("sql"), c.get("agent").email, config, c.req.param("accountId"), new Date().toISOString(), config.billingMode));
+});
+
+authed.patch("/admin/accounts/:accountId", async (c) => {
+  const config = readConfig(c.env, c.req.url);
+  const body = await readJson(c);
+  const id = c.req.param("accountId");
+  await updateAccountProfile(c.get("sql"), c.get("agent"), id, {
+    name: String(body.name ?? ""),
+    email: String(body.email ?? ""),
+    phone: String(body.phone ?? ""),
+  }, new Date().toISOString(), config);
+  return c.json(await getAccountDetail(c.get("sql"), c.get("agent").email, config, id, new Date().toISOString(), config.billingMode));
+});
+
+authed.post("/admin/accounts/:accountId/role", async (c) => {
+  const config = readConfig(c.env, c.req.url);
+  const body = await readJson(c);
+  const id = c.req.param("accountId");
+  await setAccountRole(c.get("sql"), c.get("agent"), id, {
+    role: body.role === "manager" ? "manager" : "agent",
+    teamId: typeof body.teamId === "string" && body.teamId ? body.teamId : null,
+  }, new Date().toISOString(), config);
+  return c.json(await getAccountDetail(c.get("sql"), c.get("agent").email, config, id, new Date().toISOString(), config.billingMode));
+});
+
+authed.post("/admin/accounts/:accountId/status", async (c) => {
+  const config = readConfig(c.env, c.req.url);
+  const body = await readJson(c);
+  const id = c.req.param("accountId");
+  await setAccountDisabled(c.get("sql"), c.get("agent"), id, Boolean(body.disabled), new Date().toISOString(), config);
+  if (body.disabled) await dropSessions(c, id);
+  return c.json(await getAccountDetail(c.get("sql"), c.get("agent").email, config, id, new Date().toISOString(), config.billingMode));
+});
+
+authed.post("/admin/accounts/:accountId/trial", async (c) => {
+  const config = readConfig(c.env, c.req.url);
+  const body = await readJson(c);
+  const id = c.req.param("accountId");
+  await setAccountTrial(c.get("sql"), c.get("agent"), id, {
+    action: body.action === "reset" ? "reset" : "extend",
+    endsAt: typeof body.endsAt === "string" ? body.endsAt : null,
+  }, new Date().toISOString(), config);
+  return c.json(await getAccountDetail(c.get("sql"), c.get("agent").email, config, id, new Date().toISOString(), config.billingMode));
+});
+
+authed.post("/admin/accounts/:accountId/sign-out", async (c) => {
+  const config = readConfig(c.env, c.req.url);
+  const id = c.req.param("accountId");
+  await dropSessions(c, id);
+  await recordForcedSignOut(c.get("sql"), c.get("agent"), id, new Date().toISOString(), config);
+  return c.json(await getAccountDetail(c.get("sql"), c.get("agent").email, config, id, new Date().toISOString(), config.billingMode));
+});
+
+authed.post("/admin/accounts/:accountId/reset-link", async (c) => {
+  const config = readConfig(c.env, c.req.url);
+  const link = await createPasswordResetLink(
+    c.get("sql"),
+    c.get("agent"),
+    c.req.param("accountId"),
+    new Date().toISOString(),
+    config,
+    config.appUrl,
+  );
+  return c.json(link);
+});
+
+authed.post("/admin/accounts/:accountId/stripe", async (c) => {
+  const config = readConfig(c.env, c.req.url);
+  const body = await readJson(c);
+  const id = c.req.param("accountId");
+  const cancel = body.action !== "resume";
+  const subscriptionId = await requireStripeSubscription(
+    c.get("sql"),
+    c.get("agent").email,
+    id,
+    config,
+    config.billingMode,
+    stripeState(config) === "test",
+  );
+  await setSubscriptionCancelAtPeriodEnd(config.stripeKey, subscriptionId, cancel);
+  await markSubscriptionCancelFlag(c.get("sql"), id, cancel, new Date().toISOString());
+  await c.get("sql").run(
+    "INSERT INTO admin_audit (id, actor_id, action, target_id, note, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+    [crypto.randomUUID(), c.get("agent").id, cancel ? "stripe_cancel" : "stripe_resume", id, subscriptionId, new Date().toISOString()],
+  );
+  return c.json(await getAccountDetail(c.get("sql"), c.get("agent").email, config, id, new Date().toISOString(), config.billingMode));
+});
+
 authed.post("/admin/comp", async (c) => {
   const body = await readJson(c);
   const config = readConfig(c.env, c.req.url);
@@ -863,6 +978,32 @@ async function ensureSchema(env: Env) {
   if (!comp) await runSql(env, COMP_SQL);
   const signIns = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'agent_sign_ins'").first();
   if (!signIns) await runSql(env, SIGN_IN_SQL);
+  const controls = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'agent_sessions'").first();
+  if (!controls) {
+    const columns = await env.DB.prepare("PRAGMA table_info(agents)").all<{ name: string }>();
+    const names = new Set((columns.results ?? []).map((column) => column.name));
+    if (!names.has("disabled")) await env.DB.prepare("ALTER TABLE agents ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0").run();
+    if (!names.has("cancel_at_period_end")) {
+      await env.DB.prepare("ALTER TABLE agents ADD COLUMN cancel_at_period_end INTEGER NOT NULL DEFAULT 0").run();
+    }
+    await runSql(
+      env,
+      `CREATE TABLE agent_sessions (
+        token TEXT PRIMARY KEY,
+        agent_id TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX idx_agent_sessions_agent ON agent_sessions(agent_id);
+      CREATE TABLE password_resets (
+        id TEXT PRIMARY KEY,
+        agent_id TEXT NOT NULL,
+        token_hash TEXT NOT NULL UNIQUE,
+        expires_at TEXT NOT NULL,
+        used_at TEXT,
+        created_at TEXT NOT NULL
+      );`,
+    );
+  }
 }
 
 async function runSql(env: Env, script: string) {
@@ -906,6 +1047,7 @@ async function accessFor(sql: Sql, agent: AgentRow): Promise<boolean> {
     trialEndsAt: agent.trial_ends_at,
     now,
     comp: compInput(comp),
+    disabled: Boolean(agent.disabled),
   });
 }
 
@@ -914,12 +1056,25 @@ async function currentAgent(c: { env: Env; req: { header: (name: string) => stri
   if (!token) return null;
   const agentId = await c.env.SESSIONS.get(`sess:${token}`);
   if (!agentId) return null;
-  return (await getAgent(c.get("sql"), agentId)) ?? null;
+  const agent = await getAgent(c.get("sql"), agentId);
+  if (!agent || agent.disabled) return null;
+  return agent;
+}
+
+async function dropSessions(c: { env: Env; get: (key: "sql") => Sql }, accountId: string) {
+  const tokens = await listSessionTokens(c.get("sql"), accountId);
+  for (const token of tokens) await c.env.SESSIONS.delete(`sess:${token}`);
+  await clearSessionRows(c.get("sql"), accountId);
 }
 
 async function startSession(c: { env: Env; req: { url: string }; header: (name: string, value: string) => void }, agentId: string) {
   const token = [...crypto.getRandomValues(new Uint8Array(32))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
   await c.env.SESSIONS.put(`sess:${token}`, agentId, { expirationTtl: 60 * 60 * 24 * 30 });
+  await fromD1(c.env.DB).run("INSERT INTO agent_sessions (token, agent_id, created_at) VALUES (?, ?, ?)", [
+    token,
+    agentId,
+    new Date().toISOString(),
+  ]);
   await fromD1(c.env.DB).run(
     `INSERT INTO agent_sign_ins (agent_id, signed_in_at) VALUES (?, ?)
      ON CONFLICT(agent_id) DO UPDATE SET signed_in_at = excluded.signed_in_at`,

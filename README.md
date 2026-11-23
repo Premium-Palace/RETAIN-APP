@@ -165,4 +165,5 @@ Do not commit carrier exports. They contain client personal data. Map them in th
 - `migrations/0003_teams.sql` teams, memberships, and invite codes. It is kept identical to `TEAMS_SQL`. Apply it on the remote D1 database before the next deploy. Logos live in that table, not in KV.
 - `migrations/0004_comp.sql` complimentary access and the owner audit log. It is kept identical to `COMP_SQL`. Apply it with the other remote migrations before the next deploy. Set `OWNER_EMAILS` in the Worker vars at that time.
 - `migrations/0005_sign_ins.sql` records the last sign-in time. It is kept identical to `SIGN_IN_SQL`.
+- `migrations/0006_account_controls.sql` adds a disabled flag, session rows for force sign-out, and one-time password reset links. It is kept identical to `ACCOUNT_CONTROL_SQL`. Apply it before the next deploy.
 - `public/_headers` sets Content-Type on static files when an upload did not store one.

@@ -1,7 +1,7 @@
 import { Navigate, Route, Routes } from "react-router";
 import { Shell } from "./components/Shell";
 import { AlertsPage } from "./pages/AlertsPage";
-import { AdminAccessPage, AdminAccountsPage, AdminAuditPage, AdminManagersPage, AdminOverviewPage, AdminSubscriptionsPage } from "./pages/admin/pages";
+import { AccountDetailPage, AdminAccessPage, AdminAccountsPage, AdminAuditPage, AdminManagersPage, AdminOverviewPage, AdminSubscriptionsPage } from "./pages/admin/pages";
 import { LoginPage, SignupPage, TeamSignInPage } from "./pages/AuthPages";
 import { BrandingPage } from "./pages/BrandingPage";
 import { BillingPage } from "./pages/BillingPage";
@@ -10,6 +10,7 @@ import { DashboardPage } from "./pages/DashboardPage";
 import { FollowUpsPage } from "./pages/FollowUpsPage";
 import { ImportPage } from "./pages/ImportPage";
 import { MessagesPage } from "./pages/MessagesPage";
+import { ResetPasswordPage } from "./pages/ResetPasswordPage";
 import { SettingsPage } from "./pages/SettingsPage";
 
 export function App() {
@@ -18,6 +19,7 @@ export function App() {
       <Route path="/login" element={<LoginPage />} />
       <Route path="/signup" element={<SignupPage />} />
       <Route path="/t/:slug" element={<TeamSignInPage />} />
+      <Route path="/reset-password/:token" element={<ResetPasswordPage />} />
       <Route element={<Shell />}>
         <Route path="/" element={<DashboardPage />} />
         <Route path="/book" element={<BookPage view="book" />} />
@@ -33,6 +35,7 @@ export function App() {
         <Route path="/admin" element={<Navigate to="/admin/overview" replace />} />
         <Route path="/admin/overview" element={<AdminOverviewPage />} />
         <Route path="/admin/accounts" element={<AdminAccountsPage />} />
+        <Route path="/admin/accounts/:accountId" element={<AccountDetailPage />} />
         <Route path="/admin/subscriptions" element={<AdminSubscriptionsPage />} />
         <Route path="/admin/access" element={<AdminAccessPage />} />
         <Route path="/admin/managers" element={<AdminManagersPage />} />

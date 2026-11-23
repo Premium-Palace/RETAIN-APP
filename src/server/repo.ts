@@ -29,6 +29,7 @@ export type AgentRow = {
   twilio_from_number: string | null;
   created_at: string;
   updated_at: string;
+  disabled?: number;
 };
 
 export type PolicyRow = {

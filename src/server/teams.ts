@@ -206,8 +206,9 @@ export async function teamOverview(sql: Sql, agentId: string): Promise<TeamOverv
     role: string;
     subscription_status: string;
     trial_ends_at: string | null;
+    disabled: number;
   }>(
-    `SELECT a.id, a.name, a.email, m.role, a.subscription_status, a.trial_ends_at
+    `SELECT a.id, a.name, a.email, m.role, a.subscription_status, a.trial_ends_at, a.disabled
      FROM team_members m JOIN agents a ON a.id = m.agent_id
      WHERE m.team_id = ? ORDER BY m.role DESC, a.name ASC`,
     [member.team_id],
@@ -232,6 +233,7 @@ export async function teamOverview(sql: Sql, agentId: string): Promise<TeamOverv
       trialEndsAt: person.trial_ends_at,
       now,
       comp: comps.get(person.id) ?? null,
+      disabled: Boolean(person.disabled),
     }),
   }));
   const invites = await sql.all<{ id: string; code: string }>(

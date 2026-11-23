@@ -15,6 +15,7 @@ export type AccessInput = {
   trialEndsAt: string | null;
   now: string;
   comp?: CompAccess | null;
+  disabled?: boolean;
 };
 
 export function compIsActive(comp: CompAccess | null | undefined, now: string): boolean {
@@ -24,6 +25,7 @@ export function compIsActive(comp: CompAccess | null | undefined, now: string): 
 }
 
 export function hasProductAccess(input: AccessInput): boolean {
+  if (input.disabled) return false;
   if (compIsActive(input.comp, input.now)) return true;
   if (input.subscriptionStatus === "active") return true;
   if (input.subscriptionStatus === "trialing" && input.trialEndsAt && input.trialEndsAt > input.now) {
@@ -42,7 +44,12 @@ export function planKind(input: AccessInput & { billingMode: "preview" | "stripe
   return "none";
 }
 
+export function signInRefusal(agent: { disabled?: number | boolean | null }): string | null {
+  return agent.disabled ? "This account is disabled. Ask the platform owner to turn it back on." : null;
+}
+
 export function accessReason(input: AccessInput): "active" | "trial" | "comp" | "subscription_required" {
+  if (input.disabled) return "subscription_required";
   if (compIsActive(input.comp, input.now)) return "comp";
   if (input.subscriptionStatus === "active") return "active";
   if (hasProductAccess(input)) return "trial";
